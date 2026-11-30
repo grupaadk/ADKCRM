@@ -85,7 +85,7 @@ export default function DashboardClient() {
   const [showAllDone, setShowAllDone] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<Id<"orderTasks"> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [addDrawerType, setAddDrawerType] = useState<"order" | "opportunity" | "general">("order");
+  const [addDrawerType, setAddDrawerType] = useState<"order" | "opportunity" | "general">("general");
   const [addDrawerColId, setAddDrawerColId] = useState<string | null>(null);
   const [addDrawerDueDate, setAddDrawerDueDate] = useState<number | null>(null);
   const [addMenuCol, setAddMenuCol] = useState<string | null>(null);
@@ -454,7 +454,7 @@ export default function DashboardClient() {
             {canAddTasks && view === "board" && (
               <button
                 onClick={() => {
-                  setAddDrawerType("order");
+                  setAddDrawerType("general");
                   setAddDrawerColId(null);
                   setAddDrawerDueDate(null);
                   setAddOpen(true);
