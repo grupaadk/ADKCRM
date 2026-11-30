@@ -184,8 +184,8 @@ export default function TaskDrawer({
 
   function setDue(value: string) {
     if (!shownId) return;
-    if (value) void updateTask({ taskId: shownId, dueDate: parseLocalDateInput(value) });
-    else void updateTask({ taskId: shownId, clearDueDate: true });
+    if (value) void updateTask({ taskId: shownId, dueDate: parseLocalDateInput(value), clearColumnId: true });
+    else void updateTask({ taskId: shownId, clearDueDate: true, clearColumnId: true });
   }
 
   function setAssignees(ids: Id<"users">[]) {

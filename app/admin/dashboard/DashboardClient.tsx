@@ -12,6 +12,7 @@ import TaskDrawer from "@/components/TaskDrawer";
 import AddTaskDrawer from "@/components/AddTaskDrawer";
 import ModalPortal from "@/components/ModalPortal";
 import TaskLabelPickerPopover from "@/components/TaskLabelPickerPopover";
+import { getDateForSystemColumn, resolveTaskColumnKey } from "@/lib/taskColumnRouting";
 
 
 const DONE_LIMIT = 10;
@@ -146,26 +147,7 @@ export default function DashboardClient() {
   const reorderTasks = useMutation(api.orderTasks.reorder);
   const createTask = useMutation(api.dashboardTasks.adminCreate);
 
-  const getColumnDate = (systemType?: string) => {
-    if (!systemType || systemType === "todo_list") return undefined;
-    const now = new Date();
-    const mondayThisWeek = new Date(now);
-    mondayThisWeek.setHours(0, 0, 0, 0);
-    const day = mondayThisWeek.getDay();
-    const diff = mondayThisWeek.getDate() - day + (day === 0 ? -6 : 1);
-    mondayThisWeek.setDate(diff);
-    const mTs = mondayThisWeek.getTime();
-    const dTs = (days: number) => mTs + days * 24 * 60 * 60 * 1000;
-
-    if (systemType === "monday") return mTs;
-    if (systemType === "tuesday") return dTs(1);
-    if (systemType === "wednesday") return dTs(2);
-    if (systemType === "thursday") return dTs(3);
-    if (systemType === "friday") return dTs(4);
-    if (systemType === "this_week") return dTs(5);
-    if (systemType === "next_week") return dTs(7);
-    return undefined;
-  };
+  const getColumnDate = (systemType?: string) => getDateForSystemColumn(systemType);
 
   const [inlineAddCol, setInlineAddCol] = useState<string | null>(null);
   const [inlineAddTitle, setInlineAddTitle] = useState("");
@@ -299,32 +281,6 @@ export default function DashboardClient() {
     let due = 0;
 
     const now = new Date();
-    const mondayThisWeek = new Date(now);
-    mondayThisWeek.setHours(0, 0, 0, 0);
-    const day = mondayThisWeek.getDay();
-    const diff = mondayThisWeek.getDate() - day + (day === 0 ? -6 : 1);
-    mondayThisWeek.setDate(diff);
-    const mTs = mondayThisWeek.getTime();
-    const dTs = (days: number) => mTs + days * 24 * 60 * 60 * 1000;
-
-    const tue = dTs(1), wed = dTs(2), thu = dTs(3), fri = dTs(4), sat = dTs(5), nextMon = dTs(7), nextNextMon = dTs(14);
-
-    // Wyznacza kolumnę (klucz), do której należy zadanie — po columnId lub po dacie.
-    const resolveKey = (t: DashboardTask): string => {
-      if (t.columnId && groupedCol[t.columnId]) return t.columnId;
-      if (!t.dueDate) return sysColIds["todo_list"] ?? "unassigned";
-      const ts = t.dueDate;
-      let id;
-      if (ts >= mTs && ts < tue) id = sysColIds["monday"];
-      else if (ts >= tue && ts < wed) id = sysColIds["tuesday"];
-      else if (ts >= wed && ts < thu) id = sysColIds["wednesday"];
-      else if (ts >= thu && ts < fri) id = sysColIds["thursday"];
-      else if (ts >= fri && ts < sat) id = sysColIds["friday"];
-      else if (ts >= mTs && ts < nextMon) id = sysColIds["this_week"];
-      else if (ts >= nextMon && ts < nextNextMon) id = sysColIds["next_week"];
-      else id = sysColIds["todo_list"];
-      return id && groupedCol[id] ? id : (sysColIds["todo_list"] ?? "unassigned");
-    };
 
     for (const t of tasks ?? []) {
       // Zarchiwizowane — poza tablicą i Workiem, tylko w widoku Archiwum.
@@ -338,7 +294,7 @@ export default function DashboardClient() {
         else if (t.dueDate < tomorrow) due++;
       }
 
-      const key = resolveKey(t);
+      const key = resolveTaskColumnKey(t, groupedCol, sysColIds, now);
       // Zrealizowane trafiają do Worka danej kolumny, reszta zostaje na liście.
       if (t.status === "done") bagCol[key].push(t);
       else groupedCol[key].push(t);
@@ -935,6 +891,8 @@ export default function DashboardClient() {
                       <TaskCard
                         task={task}
                         showAssignee={canAddTasks}
+                        showDueDate={col.systemType === "todo_list"}
+                        today={today}
                         onOpen={() => setOpenTaskId(task._id as Id<"orderTasks">)}
                         onDragStart={() => setDragId(task._id)}
                         onDragEnd={() => {
@@ -1210,6 +1168,8 @@ function AssigneeBadge({ task }: { task: DashboardTask }) {
 function TaskCard({
   task,
   showAssignee,
+  showDueDate,
+  today,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -1217,6 +1177,8 @@ function TaskCard({
 }: {
   task: DashboardTask;
   showAssignee: boolean;
+  showDueDate?: boolean;
+  today?: number;
   onOpen: () => void;
   onDragStart: () => void;
   onDragEnd: () => void;
@@ -1476,10 +1438,30 @@ function TaskCard({
         {task.title}
       </div>
 
-      {/* stopka: awatar i czas w kolumnie */}
-      {(daysInColumnLabel || showAssignee) && (
+      {/* stopka: awatar, termin (w todo_list) i czas w kolumnie */}
+      {(daysInColumnLabel || (showDueDate && task.dueDate != null) || showAssignee) && (
         <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {showDueDate && task.dueDate != null && (() => {
+              const isOverdue = today != null && task.status !== "done" && task.dueDate < today;
+              const shortDate = new Date(task.dueDate).toLocaleDateString("pl-PL", {
+                day: "2-digit",
+                month: "2-digit",
+              });
+              return (
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[10.5px] border ${
+                    isOverdue
+                      ? "bg-red-50 text-red-600 border-red-200/60"
+                      : "bg-indigo-50 text-indigo-700 border-indigo-200/60"
+                  }`}
+                  title={`Termin: ${fmtDate(task.dueDate)}`}
+                >
+                  <CalendarDays className="size-3" />
+                  <span className="tabular-nums">{shortDate}</span>
+                </span>
+              );
+            })()}
             {daysInColumnLabel && (
               <span 
                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[10.5px] border ${

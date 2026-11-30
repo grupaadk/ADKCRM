@@ -3,6 +3,7 @@ import { expect, test, describe } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { formatLocalDateInput, parseLocalDateInput } from "../../lib/dateUtils";
+import { getWeekBoundaries, resolveTaskColumnKey } from "../../lib/taskColumnRouting";
 
 type TestRuntime = ReturnType<typeof convexTest>;
 
@@ -181,5 +182,84 @@ describe("Dashboard Kanban & Tasks", () => {
         systemType: "wednesday",
       }),
     ).rejects.toThrow("Forbidden");
+  });
+
+  test("future-week dueDate routes exclusively to todo_list and moves to weekday when new week begins", () => {
+    const groupedCol: Record<string, unknown[]> = {
+      col_mon: [],
+      col_tue: [],
+      col_wed: [],
+      col_thu: [],
+      col_fri: [],
+      col_this_week: [],
+      col_next_week: [],
+      col_todo: [],
+    };
+    const sysColIds: Record<string, string> = {
+      monday: "col_mon",
+      tuesday: "col_tue",
+      wednesday: "col_wed",
+      thursday: "col_thu",
+      friday: "col_fri",
+      this_week: "col_this_week",
+      next_week: "col_next_week",
+      todo_list: "col_todo",
+    };
+
+    const weekOfNov30 = new Date(2026, 10, 30, 15, 0, 0); // Monday 30.11.2026
+    const weekOfDec7 = new Date(2026, 11, 7, 9, 0, 0);    // Monday 07.12.2026
+
+    const taskDec7 = { dueDate: parseLocalDateInput("2026-12-07") };
+    const taskDec9 = { dueDate: parseLocalDateInput("2026-12-09") };
+
+    // During week of 30.11, next-week tasks must land in todo_list (even when next_week column exists)
+    expect(resolveTaskColumnKey(taskDec7, groupedCol, sysColIds, weekOfNov30)).toBe("col_todo");
+    expect(resolveTaskColumnKey(taskDec9, groupedCol, sysColIds, weekOfNov30)).toBe("col_todo");
+
+    // Once week of 07.12 arrives, they automatically route to their specific weekday columns
+    expect(resolveTaskColumnKey(taskDec7, groupedCol, sysColIds, weekOfDec7)).toBe("col_mon");
+    expect(resolveTaskColumnKey(taskDec9, groupedCol, sysColIds, weekOfDec7)).toBe("col_wed");
+  });
+
+  test("getWeekBoundaries uses calendar arithmetic safe across DST transitions", () => {
+    // Week containing DST transition (last Sunday of March 2026: 29.03.2026)
+    const dstWeek = new Date(2026, 2, 25, 12, 0, 0); // Wednesday 25.03.2026
+    const { mon, nextMon } = getWeekBoundaries(dstWeek);
+
+    const monDate = new Date(mon);
+    const nextMonDate = new Date(nextMon);
+    expect(monDate.getHours()).toBe(0);
+    expect(nextMonDate.getHours()).toBe(0);
+    expect(nextMonDate.getFullYear()).toBe(2026);
+    expect(nextMonDate.getMonth()).toBe(2);
+    expect(nextMonDate.getDate()).toBe(30);
+  });
+
+  test("updating dueDate with clearColumnId detaches task from custom column", async () => {
+    const t = convexTest(schema);
+    const { asUser, userId } = await setupAuthContext(t, "admin");
+
+    const customCol = await asUser.mutation(api.taskColumns.create, {
+      title: "Własna kolumna",
+      color: "#4abbc3",
+    });
+    const taskId = await asUser.mutation(api.dashboardTasks.adminCreate, {
+      title: "Zadanie z własnej kolumny",
+      status: "todo",
+      assignedUserId: userId,
+      columnId: customCol,
+    });
+
+    const targetDate = parseLocalDateInput("2026-12-07");
+    await asUser.mutation(api.orderTasks.update, {
+      taskId,
+      dueDate: targetDate,
+      clearColumnId: true,
+    });
+
+    const tasks = await asUser.query(api.dashboardTasks.list, { filter: "all" });
+    const updated = tasks.find((x) => x._id === taskId);
+    expect(updated?.dueDate).toBe(targetDate);
+    expect(updated?.columnId).toBeUndefined();
   });
 });

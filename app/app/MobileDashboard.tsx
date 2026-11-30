@@ -29,6 +29,7 @@ import {
 import toast from "react-hot-toast";
 import TaskDrawer from "@/components/TaskDrawer";
 import AddTaskDrawer from "@/components/AddTaskDrawer";
+import { getDateForSystemColumn, resolveTaskColumnKey } from "@/lib/taskColumnRouting";
 
 /* ─────────── stałe / typy ─────────── */
 
@@ -129,11 +130,15 @@ function AssigneeBadge({ task }: { task: DashboardTask }) {
 function MobileTaskCard({
   task,
   showAssignee,
+  showDueDate,
+  today,
   onOpen,
   onMove,
 }: {
   task: DashboardTask;
   showAssignee: boolean;
+  showDueDate?: boolean;
+  today?: number;
   onOpen: () => void;
   onMove: () => void;
 }) {
@@ -237,6 +242,25 @@ function MobileTaskCard({
       {/* Footer */}
       <div className="flex items-center justify-between gap-2 relative z-10">
         <div className="flex items-center gap-2 min-w-0">
+          {showDueDate && task.dueDate != null && (() => {
+            const isOverdue = today != null && task.status !== "done" && task.dueDate < today;
+            const shortDate = new Date(task.dueDate).toLocaleDateString("pl-PL", {
+              day: "2-digit",
+              month: "2-digit",
+            });
+            return (
+              <span
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+                  isOverdue
+                    ? "bg-red-50 text-red-600 border-red-200/60"
+                    : "bg-indigo-50 text-indigo-700 border-indigo-200/60"
+                }`}
+              >
+                <CalendarDays className="size-3" />
+                <span className="tabular-nums">{shortDate}</span>
+              </span>
+            );
+          })()}
           {daysLabel && (
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border ${
@@ -492,30 +516,6 @@ export default function MobileDashboard() {
     let due = 0;
 
     const now = new Date();
-    const mondayThisWeek = new Date(now);
-    mondayThisWeek.setHours(0, 0, 0, 0);
-    const day = mondayThisWeek.getDay();
-    const diff = mondayThisWeek.getDate() - day + (day === 0 ? -6 : 1);
-    mondayThisWeek.setDate(diff);
-    const mTs = mondayThisWeek.getTime();
-    const dTs = (days: number) => mTs + days * 24 * 60 * 60 * 1000;
-    const tue = dTs(1), wed = dTs(2), thu = dTs(3), fri = dTs(4), sat = dTs(5), nextMon = dTs(7), nextNextMon = dTs(14);
-
-    const resolveKey = (t: DashboardTask): string => {
-      if (t.columnId && groupedCol[t.columnId]) return t.columnId;
-      if (!t.dueDate) return sysColIds["todo_list"] ?? "unassigned";
-      const ts = t.dueDate;
-      let id: string | undefined;
-      if (ts >= mTs && ts < tue) id = sysColIds["monday"];
-      else if (ts >= tue && ts < wed) id = sysColIds["tuesday"];
-      else if (ts >= wed && ts < thu) id = sysColIds["wednesday"];
-      else if (ts >= thu && ts < fri) id = sysColIds["thursday"];
-      else if (ts >= fri && ts < sat) id = sysColIds["friday"];
-      else if (ts >= mTs && ts < nextMon) id = sysColIds["this_week"];
-      else if (ts >= nextMon && ts < nextNextMon) id = sysColIds["next_week"];
-      else id = sysColIds["todo_list"];
-      return id && groupedCol[id] ? id : (sysColIds["todo_list"] ?? "unassigned");
-    };
 
     for (const t of tasks ?? []) {
       if (t.archived) { archived.push(t); continue; }
@@ -523,7 +523,7 @@ export default function MobileDashboard() {
         if (t.dueDate < today) overdue++;
         else if (t.dueDate < tomorrow) due++;
       }
-      const key = resolveKey(t);
+      const key = resolveTaskColumnKey(t, groupedCol, sysColIds, now);
       if (t.status === "done") bagCol[key].push(t);
       else groupedCol[key].push(t);
     }
@@ -585,25 +585,11 @@ export default function MobileDashboard() {
   async function handleMove(taskId: string, targetColId: string) {
     const targetCol = taskColumns.find(c => c._id === targetColId);
     const systemType = targetCol?.systemType;
-    const now = new Date();
-    const mondayThisWeek = new Date(now);
-    mondayThisWeek.setHours(0, 0, 0, 0);
-    const day = mondayThisWeek.getDay();
-    const diffD = mondayThisWeek.getDate() - day + (day === 0 ? -6 : 1);
-    mondayThisWeek.setDate(diffD);
-    const mTs = mondayThisWeek.getTime();
-    const dTs = (days: number) => mTs + days * 24 * 60 * 60 * 1000;
 
     let patch: { dueDate?: number; clearDueDate?: boolean; columnId?: Id<"taskColumns">; clearColumnId?: boolean } = {};
     if (systemType) {
       if (systemType === "todo_list") patch = { clearDueDate: true, clearColumnId: true };
-      else if (systemType === "monday") patch = { dueDate: mTs, clearColumnId: true };
-      else if (systemType === "tuesday") patch = { dueDate: dTs(1), clearColumnId: true };
-      else if (systemType === "wednesday") patch = { dueDate: dTs(2), clearColumnId: true };
-      else if (systemType === "thursday") patch = { dueDate: dTs(3), clearColumnId: true };
-      else if (systemType === "friday") patch = { dueDate: dTs(4), clearColumnId: true };
-      else if (systemType === "this_week") patch = { dueDate: dTs(5), clearColumnId: true };
-      else if (systemType === "next_week") patch = { dueDate: dTs(7), clearColumnId: true };
+      else patch = { dueDate: getDateForSystemColumn(systemType), clearColumnId: true };
     } else {
       patch = { columnId: targetColId as Id<"taskColumns"> };
     }
@@ -786,6 +772,8 @@ export default function MobileDashboard() {
                 key={task._id}
                 task={task}
                 showAssignee={canAddTasks}
+                showDueDate={currentCol?.systemType === "todo_list"}
+                today={today}
                 onOpen={() => setOpenTaskId(task._id as Id<"orderTasks">)}
                 onMove={() => setMoveTaskId(task._id)}
               />
