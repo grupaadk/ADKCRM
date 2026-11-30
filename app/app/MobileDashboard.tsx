@@ -514,7 +514,7 @@ export default function MobileDashboard() {
       else if (ts >= mTs && ts < nextMon) id = sysColIds["this_week"];
       else if (ts >= nextMon && ts < nextNextMon) id = sysColIds["next_week"];
       else id = sysColIds["todo_list"];
-      return id && groupedCol[id] ? id : "unassigned";
+      return id && groupedCol[id] ? id : (sysColIds["todo_list"] ?? "unassigned");
     };
 
     for (const t of tasks ?? []) {

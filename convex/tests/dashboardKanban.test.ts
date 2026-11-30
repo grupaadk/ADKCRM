@@ -112,4 +112,74 @@ describe("Dashboard Kanban & Tasks", () => {
     expect(tasks[0].archived).toBe(true);
     expect(tasks[0].archivedAt).toBeDefined();
   });
+
+  test("admin can assign and clear systemType on a task column", async () => {
+    const t = convexTest(schema);
+    const { asUser } = await setupAuthContext(t, "admin");
+
+    const colId = await asUser.mutation(api.taskColumns.create, {
+      title: "Moja lista",
+      color: "#4abbc3",
+    });
+
+    await asUser.mutation(api.taskColumns.setSystemType, {
+      columnId: colId,
+      systemType: "monday",
+    });
+
+    let cols = await asUser.query(api.taskColumns.list, {});
+    expect(cols.find((c) => c._id === colId)?.systemType).toBe("monday");
+
+    await asUser.mutation(api.taskColumns.setSystemType, {
+      columnId: colId,
+      systemType: null,
+    });
+
+    cols = await asUser.query(api.taskColumns.list, {});
+    expect(cols.find((c) => c._id === colId)?.systemType).toBeUndefined();
+  });
+
+  test("setSystemType rejects duplicate systemType across columns", async () => {
+    const t = convexTest(schema);
+    const { asUser } = await setupAuthContext(t, "admin");
+
+    const col1 = await asUser.mutation(api.taskColumns.create, {
+      title: "Lista 1",
+      color: "#4abbc3",
+    });
+    const col2 = await asUser.mutation(api.taskColumns.create, {
+      title: "Lista 2",
+      color: "#4abbc3",
+    });
+
+    await asUser.mutation(api.taskColumns.setSystemType, {
+      columnId: col1,
+      systemType: "tuesday",
+    });
+
+    await expect(
+      asUser.mutation(api.taskColumns.setSystemType, {
+        columnId: col2,
+        systemType: "tuesday",
+      }),
+    ).rejects.toThrow("Lista 1");
+  });
+
+  test("setSystemType forbids non-admin users", async () => {
+    const t = convexTest(schema);
+    const { asUser: asAdmin } = await setupAuthContext(t, "admin");
+    const { asUser: asSales } = await setupAuthContext(t, "sales");
+
+    const colId = await asAdmin.mutation(api.taskColumns.create, {
+      title: "Lista 1",
+      color: "#4abbc3",
+    });
+
+    await expect(
+      asSales.mutation(api.taskColumns.setSystemType, {
+        columnId: colId,
+        systemType: "wednesday",
+      }),
+    ).rejects.toThrow("Forbidden");
+  });
 });

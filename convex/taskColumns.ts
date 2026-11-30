@@ -1,6 +1,17 @@
 import { v } from "convex/values";
 import { mutation, query, internalMutation } from "./_generated/server";
-import { requireUser } from "./lib/auth";
+import { requireRole, requireUser } from "./lib/auth";
+
+const systemTypeValidator = v.union(
+  v.literal("monday"),
+  v.literal("tuesday"),
+  v.literal("wednesday"),
+  v.literal("thursday"),
+  v.literal("friday"),
+  v.literal("this_week"),
+  v.literal("next_week"),
+  v.literal("todo_list"),
+);
 
 export const list = query({
   args: {},
@@ -68,6 +79,36 @@ export const rename = mutation({
     const trimmed = title.trim();
     if (!trimmed) throw new Error("Nazwa listy nie może być pusta.");
     await ctx.db.patch(columnId, { title: trimmed });
+  },
+});
+
+export const setSystemType = mutation({
+  args: {
+    columnId: v.id("taskColumns"),
+    systemType: v.union(systemTypeValidator, v.null()),
+  },
+  handler: async (ctx, { columnId, systemType }) => {
+    await requireRole(ctx, "admin");
+    const col = await ctx.db.get(columnId);
+    if (!col) {
+      throw new Error("Nie znaleziono listy.");
+    }
+
+    if (systemType !== null) {
+      const existing = await ctx.db.query("taskColumns").collect();
+      const conflict = existing.find(
+        (c) => c._id !== columnId && c.systemType === systemType,
+      );
+      if (conflict) {
+        throw new Error(
+          `Ten dzień / typ jest już przypisany do innej listy („${conflict.title}”).`,
+        );
+      }
+    }
+
+    await ctx.db.patch(columnId, {
+      systemType: systemType ?? undefined,
+    });
   },
 });
 

@@ -16,6 +16,18 @@ import TaskLabelPickerPopover from "@/components/TaskLabelPickerPopover";
 
 const DONE_LIMIT = 10;
 
+const SYSTEM_TYPE_OPTIONS = [
+  { value: "monday", label: "Poniedziałek" },
+  { value: "tuesday", label: "Wtorek" },
+  { value: "wednesday", label: "Środa" },
+  { value: "thursday", label: "Czwartek" },
+  { value: "friday", label: "Piątek" },
+  { value: "this_week", label: "Ten tydzień" },
+  { value: "next_week", label: "Przyszły tydzień" },
+  { value: "todo_list", label: "Todo lista" },
+] as const;
+type SystemColumnType = (typeof SYSTEM_TYPE_OPTIONS)[number]["value"];
+
 /* ── typ zadania (źródło): zlecenie, szansa sprzedaży, reklamacja ── */
 const TASK_TYPE_META = {
   order:       { label: "Zlecenie",         openLabel: "Otwórz zlecenie", color: "#2563eb" },
@@ -90,6 +102,7 @@ export default function DashboardClient() {
   const createColumn = useMutation(api.taskColumns.create);
   const updateColumnOrder = useMutation(api.taskColumns.updateOrder);
   const renameColumn = useMutation(api.taskColumns.rename);
+  const setColumnSystemType = useMutation(api.taskColumns.setSystemType);
   const removeColumn = useMutation(api.taskColumns.remove);
   const [colTitleDraft, setColTitleDraft] = useState("");
   const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(null);
@@ -310,7 +323,7 @@ export default function DashboardClient() {
       else if (ts >= mTs && ts < nextMon) id = sysColIds["this_week"];
       else if (ts >= nextMon && ts < nextNextMon) id = sysColIds["next_week"];
       else id = sysColIds["todo_list"];
-      return id && groupedCol[id] ? id : "unassigned";
+      return id && groupedCol[id] ? id : (sysColIds["todo_list"] ?? "unassigned");
     };
 
     for (const t of tasks ?? []) {
@@ -602,8 +615,9 @@ export default function DashboardClient() {
                     e.preventDefault();
                     return;
                   }
-                  // Nie chcemy ciągnąć gdy klikamy w textarea/input
-                  if ((e.target as HTMLElement).tagName.toLowerCase() === 'textarea' || (e.target as HTMLElement).tagName.toLowerCase() === 'input' || (e.target as HTMLElement).tagName.toLowerCase() === 'button') {
+                  // Nie chcemy ciągnąć gdy klikamy w textarea/input/select/button
+                  const tag = (e.target as HTMLElement).tagName.toLowerCase();
+                  if (tag === "textarea" || tag === "input" || tag === "button" || tag === "select") {
                     e.preventDefault();
                     return;
                   }
@@ -643,68 +657,124 @@ export default function DashboardClient() {
                   style={{
                     padding: "7px 10px", borderRadius: 7,
                     background: "#4abbc3", border: `1px solid #4abbc3`,
-                    display: "flex", alignItems: "center", justifyContent: "space-between",
+                    display: "flex", flexDirection: "column", gap: 6,
                     fontSize: 11.5, fontWeight: 700, color: "#ffffff",
                     marginBottom: 8
                   }}
                 >
-                  {isAdmin && unlockedColId === col._id ? (
-                    <input
-                      value={colTitleDraft}
-                      draggable={false}
-                      onChange={(e) => setColTitleDraft(e.target.value)}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, width: "100%" }}>
+                    {isAdmin && unlockedColId === col._id ? (
+                      <input
+                        value={colTitleDraft}
+                        draggable={false}
+                        onChange={(e) => setColTitleDraft(e.target.value)}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                        onBlur={() => commitColTitle(col._id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") { commitColTitle(col._id); (e.target as HTMLInputElement).blur(); }
+                          if (e.key === "Escape") { setColTitleDraft(col.title); (e.target as HTMLInputElement).blur(); }
+                        }}
+                        className="min-w-0 flex-1 rounded border border-white/40 bg-white/20 px-1.5 py-0.5 text-[11.5px] font-bold text-white outline-none placeholder:text-white/60 focus:border-white/80"
+                        placeholder="Nazwa listy"
+                      />
+                    ) : (
+                      <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {col.title}
+                      </span>
+                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isAdmin && unlockedColId === col._id && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteError(null);
+                            setConfirmDeleteColId(col._id);
+                          }}
+                          className="rounded p-1 transition-colors hover:bg-white/20"
+                          title="Usuń listę"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const willUnlock = unlockedColId !== col._id;
+                            setUnlockedColId(willUnlock ? col._id : null);
+                            if (willUnlock) setColTitleDraft(col.title);
+                          }}
+                          className="rounded p-1 transition-colors hover:bg-white/20"
+                          title={unlockedColId === col._id ? "Zablokuj przesuwanie listy" : "Odblokuj przesuwanie listy"}
+                        >
+                          {unlockedColId === col._id ? <Unlock className="size-3.5" /> : <Lock className="size-3.5 opacity-60 hover:opacity-100" />}
+                        </button>
+                      )}
+                      <span style={{
+                        background: "rgba(255,255,255,0.22)",
+                        borderRadius: 4, padding: "1px 6px",
+                        fontSize: 10.5, fontWeight: 700, flexShrink: 0,
+                      }}>
+                        {colTasks.length}
+                      </span>
+                    </div>
+                  </div>
+                  {isAdmin && unlockedColId === col._id && (
+                    <div
+                      className="flex items-center gap-1.5"
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => e.stopPropagation()}
                       onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                      onBlur={() => commitColTitle(col._id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") { commitColTitle(col._id); (e.target as HTMLInputElement).blur(); }
-                        if (e.key === "Escape") { setColTitleDraft(col.title); (e.target as HTMLInputElement).blur(); }
-                      }}
-                      className="min-w-0 flex-1 rounded border border-white/40 bg-white/20 px-1.5 py-0.5 text-[11.5px] font-bold text-white outline-none placeholder:text-white/60 focus:border-white/80"
-                      placeholder="Nazwa listy"
-                    />
-                  ) : (
-                    <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {col.title}
-                    </span>
+                    >
+                      <CalendarDays className="size-3.5 shrink-0 opacity-85" />
+                      <select
+                        value={col.systemType ?? ""}
+                        aria-label="Powiązanie listy z dniem tygodnia"
+                        onChange={async (e) => {
+                          const val = e.target.value;
+                          const nextSystemType = val ? (val as SystemColumnType) : null;
+                          try {
+                            await setColumnSystemType({
+                              columnId: col._id as Id<"taskColumns">,
+                              systemType: nextSystemType,
+                            });
+                            const label = SYSTEM_TYPE_OPTIONS.find((o) => o.value === val)?.label;
+                            toast.success(
+                              label
+                                ? `Powiązano listę z: ${label}`
+                                : "Odpięto powiązanie z dniem (własna lista)",
+                            );
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error ? err.message : "Nie udało się zmienić powiązania listy.",
+                            );
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded border border-white/40 bg-white/20 px-1.5 py-0.5 text-[11px] font-medium text-white outline-none focus:border-white/80 cursor-pointer"
+                      >
+                        <option value="" className="text-gray-900">
+                          Własna lista (bez daty)
+                        </option>
+                        {SYSTEM_TYPE_OPTIONS.map((opt) => {
+                          const takenBy = taskColumns.find(
+                            (other) => other._id !== col._id && other.systemType === opt.value,
+                          );
+                          return (
+                            <option
+                              key={opt.value}
+                              value={opt.value}
+                              disabled={Boolean(takenBy)}
+                              className="text-gray-900 disabled:text-gray-400"
+                            >
+                              {takenBy ? `${opt.label} (zajęte: ${takenBy.title})` : opt.label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
                   )}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isAdmin && unlockedColId === col._id && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteError(null);
-                          setConfirmDeleteColId(col._id);
-                        }}
-                        className="rounded p-1 transition-colors hover:bg-white/20"
-                        title="Usuń listę"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    )}
-                    {isAdmin && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const willUnlock = unlockedColId !== col._id;
-                          setUnlockedColId(willUnlock ? col._id : null);
-                          if (willUnlock) setColTitleDraft(col.title);
-                        }}
-                        className="rounded p-1 transition-colors hover:bg-white/20"
-                        title={unlockedColId === col._id ? "Zablokuj przesuwanie listy" : "Odblokuj przesuwanie listy"}
-                      >
-                        {unlockedColId === col._id ? <Unlock className="size-3.5" /> : <Lock className="size-3.5 opacity-60 hover:opacity-100" />}
-                      </button>
-                    )}
-                    <span style={{
-                      background: "rgba(255,255,255,0.22)",
-                      borderRadius: 4, padding: "1px 6px",
-                      fontSize: 10.5, fontWeight: 700, flexShrink: 0,
-                    }}>
-                      {colTasks.length}
-                    </span>
-                  </div>
                 </div>
 
                 {/* karty */}
