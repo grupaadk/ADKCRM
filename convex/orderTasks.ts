@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { query, mutation } from "./_generated/server";
-import { Doc } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { requireUser, userIdentifier } from "./lib/auth";
+import { notifyTaskAssigned } from "./notifications";
 
 async function withAssignee(ctx: Parameters<typeof requireUser>[0], task: Doc<"orderTasks">) {
   const assignedUser = task.assignedUserId
@@ -97,7 +98,7 @@ export const create = mutation({
         "Zadanie musi należeć dokładnie do jednego: zlecenia, szansy sprzedaży lub reklamacji.",
       );
     }
-    return ctx.db.insert("orderTasks", {
+    const taskId = await ctx.db.insert("orderTasks", {
       orderId: args.orderId,
       opportunityId: args.opportunityId,
       complaintId: args.complaintId,
@@ -109,6 +110,20 @@ export const create = mutation({
       assignedUserIds: args.assignedUserIds,
       createdBy: userIdentifier(user),
     });
+
+    const recipientUserIds: Id<"users">[] = [
+      ...(args.assignedUserId ? [args.assignedUserId] : []),
+      ...(args.assignedUserIds ?? []),
+    ];
+    if (recipientUserIds.length > 0) {
+      await notifyTaskAssigned(ctx, {
+        taskId,
+        recipientUserIds,
+        assignedByUserId: user._id,
+      });
+    }
+
+    return taskId;
   },
 });
 
@@ -138,8 +153,17 @@ export const update = mutation({
     clearStageKey: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await requireUser(ctx);
+    const user = await requireUser(ctx);
     const { taskId, clearDueDate, clearAssignee, clearColumnId, clearStageKey, ...rest } = args;
+    const existing = await ctx.db.get(taskId);
+    if (!existing) {
+      throw new ConvexError("Zadanie nie istnieje.");
+    }
+    const prevAssignees = new Set<Id<"users">>([
+      ...(existing.assignedUserId ? [existing.assignedUserId] : []),
+      ...(existing.assignedUserIds ?? []),
+    ]);
+
     const patch: Record<string, unknown> = {};
     if (rest.title !== undefined) patch.title = rest.title;
     if (rest.status !== undefined) {
@@ -177,6 +201,21 @@ export const update = mutation({
     if (rest.stageKey !== undefined) patch.stageKey = rest.stageKey;
     if (clearStageKey) patch.stageKey = undefined;
     await ctx.db.patch(taskId, patch);
+
+    if (!clearAssignee && (rest.assignedUserId !== undefined || rest.assignedUserIds !== undefined)) {
+      const incomingIds: Id<"users">[] = [
+        ...(rest.assignedUserId ? [rest.assignedUserId] : []),
+        ...(rest.assignedUserIds ?? []),
+      ];
+      const newlyAssigned = incomingIds.filter((id) => !prevAssignees.has(id));
+      if (newlyAssigned.length > 0) {
+        await notifyTaskAssigned(ctx, {
+          taskId,
+          recipientUserIds: newlyAssigned,
+          assignedByUserId: user._id,
+        });
+      }
+    }
   },
 });
 

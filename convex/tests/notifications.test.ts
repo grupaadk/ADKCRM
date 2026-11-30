@@ -264,4 +264,138 @@ describe("In-App Notification System", () => {
     expect(colleagueNotifs[0].type).toBe("order_message");
     expect(colleagueNotifs[0].message).toContain("Wysłałem zapytanie o rabat");
   });
+
+  test("notifies assignee when dashboard task is created for another user", async () => {
+    const t = convexTest(schema);
+
+    const admin = await createTestUser(t, "wojtek@example.pl", "admin");
+    const assignee = await createTestUser(t, "kamil@example.pl", "sales");
+
+    const taskId = await admin.asUser.mutation(api.dashboardTasks.adminCreate, {
+      title: "Przygotować wycenę ogrodzenia",
+      assignedUserId: assignee.userId,
+    });
+
+    const assigneeNotifs = await assignee.asUser.query(api.notifications.list, {});
+    expect(assigneeNotifs).toHaveLength(1);
+    expect(assigneeNotifs[0].type).toBe("task_assigned");
+    expect(assigneeNotifs[0].entityType).toBe("task");
+    expect(assigneeNotifs[0].entityId).toBe(taskId);
+    expect(assigneeNotifs[0].title).toBe("Przypisano Cię do zadania");
+    expect(assigneeNotifs[0].message).toContain("wojtek");
+    expect(assigneeNotifs[0].message).toContain("Przygotować wycenę ogrodzenia");
+    expect(assigneeNotifs[0].link).toBe(`/admin/dashboard?taskId=${taskId}`);
+    expect(assigneeNotifs[0].read).toBe(false);
+
+    // Creator should not receive a notification
+    expect(await admin.asUser.query(api.notifications.list, {})).toHaveLength(0);
+  });
+
+  test("does not notify when self-assigning a dashboard task", async () => {
+    const t = convexTest(schema);
+
+    const admin = await createTestUser(t, "wojtek@example.pl", "admin");
+
+    await admin.asUser.mutation(api.dashboardTasks.adminCreate, {
+      title: "Moje własne zadanie",
+      assignedUserId: admin.userId,
+    });
+
+    expect(await admin.asUser.query(api.notifications.list, {})).toHaveLength(0);
+  });
+
+  test("notifies only newly assigned users on orderTasks.update and ignores non-assignment edits", async () => {
+    const t = convexTest(schema);
+
+    const admin = await createTestUser(t, "wojtek@example.pl", "admin");
+    const userA = await createTestUser(t, "arek@example.pl", "sales");
+    const userB = await createTestUser(t, "bartek@example.pl", "sales");
+
+    const taskId = await admin.asUser.mutation(api.dashboardTasks.adminCreate, {
+      title: "Zadanie testowe",
+      assignedUserId: userA.userId,
+    });
+
+    expect(await userA.asUser.query(api.notifications.list, {})).toHaveLength(1);
+    expect(await userB.asUser.query(api.notifications.list, {})).toHaveLength(0);
+
+    // Adding userB alongside userA + admin: only userB should get a new notification
+    await admin.asUser.mutation(api.orderTasks.update, {
+      taskId,
+      assignedUserIds: [userA.userId, userB.userId, admin.userId],
+    });
+
+    expect(await userA.asUser.query(api.notifications.list, {})).toHaveLength(1);
+    const userBNotifs = await userB.asUser.query(api.notifications.list, {});
+    expect(userBNotifs).toHaveLength(1);
+    expect(userBNotifs[0].type).toBe("task_assigned");
+    expect(userBNotifs[0].link).toBe(`/admin/dashboard?taskId=${taskId}`);
+    expect(await admin.asUser.query(api.notifications.list, {})).toHaveLength(0);
+
+    // Non-assignment update (title & status) should not create notifications
+    await admin.asUser.mutation(api.orderTasks.update, {
+      taskId,
+      title: "Zadanie testowe zmienione",
+      status: "in_progress",
+    });
+
+    expect(await userA.asUser.query(api.notifications.list, {})).toHaveLength(1);
+    expect(await userB.asUser.query(api.notifications.list, {})).toHaveLength(1);
+  });
+
+  test("does not notify inactive users when assigned to a task", async () => {
+    const t = convexTest(schema);
+
+    const admin = await createTestUser(t, "wojtek@example.pl", "admin");
+    const inactiveUserId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "inactive@example.pl",
+        displayName: "Nieaktywny",
+        role: "sales",
+        isActive: false,
+      });
+    });
+
+    await admin.asUser.mutation(api.dashboardTasks.adminCreate, {
+      title: "Zadanie dla nieaktywnego",
+      assignedUserId: inactiveUserId,
+    });
+
+    const notifs = await t.run(async (ctx) => {
+      return await ctx.db
+        .query("notifications")
+        .withIndex("by_user", (q) => q.eq("userId", inactiveUserId))
+        .collect();
+    });
+    expect(notifs).toHaveLength(0);
+  });
+
+  test("notifies assignee when task is created via orderTasks.create with order context", async () => {
+    const t = convexTest(schema);
+
+    const author = await createTestUser(t, "wojtek@example.pl", "admin");
+    const assignee = await createTestUser(t, "sylwia@example.pl", "sales");
+
+    const clientId = await author.asUser.mutation(api.clients.create, {
+      firstName: "Jan",
+      lastName: "Kowalski",
+    });
+    const orderId = await author.asUser.mutation(api.orders.create, { clientId });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(orderId, { name: "ZAM_42" });
+    });
+
+    const taskId = await author.asUser.mutation(api.orderTasks.create, {
+      orderId,
+      title: "Zamówić szyby",
+      assignedUserIds: [assignee.userId],
+    });
+
+    const notifs = await assignee.asUser.query(api.notifications.list, {});
+    expect(notifs).toHaveLength(1);
+    expect(notifs[0].type).toBe("task_assigned");
+    expect(notifs[0].title).toContain("ZAM_42");
+    expect(notifs[0].message).toContain("Zamówić szyby");
+    expect(notifs[0].link).toBe(`/admin/dashboard?taskId=${taskId}`);
+  });
 });

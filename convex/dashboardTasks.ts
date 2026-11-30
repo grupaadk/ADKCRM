@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireRole } from "./lib/auth";
+import { notifyTaskAssigned } from "./notifications";
 
 export type TaskType = "order" | "opportunity" | "complaint" | "general";
 
@@ -504,7 +505,7 @@ export const adminCreate = mutation({
       const order = await ctx.db.get(args.orderId);
       if (!order) throw new ConvexError("Zlecenie nie istnieje.");
     }
-    return ctx.db.insert("orderTasks", {
+    const taskId = await ctx.db.insert("orderTasks", {
       orderId: args.orderId,
       opportunityId: args.opportunityId,
       title: trimmed,
@@ -516,5 +517,15 @@ export const adminCreate = mutation({
       columnChangedAt: args.columnId ? Date.now() : undefined,
       createdBy: admin.email ?? admin._id,
     });
+
+    if (args.assignedUserId) {
+      await notifyTaskAssigned(ctx, {
+        taskId,
+        recipientUserIds: [args.assignedUserId],
+        assignedByUserId: admin._id,
+      });
+    }
+
+    return taskId;
   },
 });

@@ -201,6 +201,78 @@ export async function notifyNewOrderMessage(
 }
 
 /**
+ * Pomocnicza funkcja wewnętrzna do tworzenia powiadomień o przypisaniu osoby do zadania.
+ * Wyklucza osobę wykonującą przypisanie (brak samopowiadomień) oraz nieaktywnych użytkowników.
+ */
+export async function notifyTaskAssigned(
+  ctx: MutationCtx,
+  args: {
+    taskId: Id<"orderTasks">;
+    recipientUserIds: Id<"users">[];
+    assignedByUserId: Id<"users">;
+  },
+) {
+  const uniqueRecipients = Array.from(new Set(args.recipientUserIds)).filter(
+    (uid) => uid !== args.assignedByUserId,
+  );
+  if (uniqueRecipients.length === 0) return;
+
+  const task = await ctx.db.get(args.taskId);
+  if (!task) return;
+
+  const assigner = await ctx.db.get(args.assignedByUserId);
+  const assignerName = assigner?.displayName ?? assigner?.email ?? "Użytkownik";
+
+  let contextLabel: string | null = null;
+  if (task.orderId) {
+    const order = await ctx.db.get(task.orderId);
+    if (order) {
+      contextLabel = order.name ?? "Zlecenie";
+    }
+  } else if (task.opportunityId) {
+    const opp = await ctx.db.get(task.opportunityId);
+    if (opp) {
+      const oppClient = `${opp.firstName} ${opp.lastName}`.trim();
+      contextLabel = oppClient ? `Szansa: ${oppClient}` : "Szansa sprzedaży";
+    }
+  } else if (task.complaintId) {
+    const complaint = await ctx.db.get(task.complaintId);
+    if (complaint) {
+      contextLabel = complaint.customClientName
+        ? `Reklamacja: ${complaint.customClientName}`
+        : "Reklamacja";
+    }
+  }
+
+  const cleanTitle = task.title.replace(/\s+/g, " ").trim();
+  const snippet = cleanTitle.length > 90 ? `${cleanTitle.slice(0, 87)}...` : cleanTitle;
+
+  const title = contextLabel
+    ? `Przypisano Cię do zadania • ${contextLabel}`
+    : "Przypisano Cię do zadania";
+  const message = `${assignerName}: ${snippet}`;
+  const link = `/admin/dashboard?taskId=${args.taskId}`;
+  const now = Date.now();
+
+  for (const recipientId of uniqueRecipients) {
+    const recipient = await ctx.db.get(recipientId);
+    if (!recipient || recipient.isActive === false) continue;
+
+    await ctx.db.insert("notifications", {
+      userId: recipient._id,
+      type: "task_assigned",
+      title,
+      message,
+      link,
+      entityType: "task",
+      entityId: args.taskId,
+      read: false,
+      createdAt: now,
+    });
+  }
+}
+
+/**
  * Wewnętrzna mutacja do wywołania przez scheduler lub inne akcje, jeśli zajdzie taka potrzeba.
  */
 export const internalNotifyNewOpportunity = internalMutation({

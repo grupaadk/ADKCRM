@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { DashboardTask } from "@/convex/dashboardTasks";
@@ -77,6 +77,10 @@ function fmtDate(ts: number) {
 type FilterValue = "all" | "unassigned" | Id<"users">;
 
 export default function DashboardClient() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlTaskId = searchParams.get("taskId");
+
   const me = useQuery(api.users.me);
   const isAdmin = me?.role === "admin";
   const canAddTasks = me?.role === "admin" || me?.role === "sales";
@@ -84,6 +88,12 @@ export default function DashboardClient() {
   const [filter, setFilter] = useState<FilterValue>("all");
   const [showAllDone, setShowAllDone] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<Id<"orderTasks"> | null>(null);
+
+  useEffect(() => {
+    if (urlTaskId) {
+      setOpenTaskId(urlTaskId as Id<"orderTasks">);
+    }
+  }, [urlTaskId]);
   const [addOpen, setAddOpen] = useState(false);
   const [addDrawerType, setAddDrawerType] = useState<"order" | "opportunity" | "general">("general");
   const [addDrawerColId, setAddDrawerColId] = useState<string | null>(null);
@@ -1036,7 +1046,15 @@ export default function DashboardClient() {
       )}
 
       {/* ── Panel szczegółów (wysuwany z prawej) ── */}
-      <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />
+      <TaskDrawer
+        taskId={openTaskId}
+        onClose={() => {
+          setOpenTaskId(null);
+          if (urlTaskId) {
+            router.replace("/admin/dashboard", { scroll: false });
+          }
+        }}
+      />
 
       {/* ── Panel dodawania zadania (admin) ── */}
       {canAddTasks && <AddTaskDrawer open={addOpen} onClose={() => setAddOpen(false)} initialTargetType={addDrawerType} initialColumnId={addDrawerColId} initialDueDate={addDrawerDueDate} />}
