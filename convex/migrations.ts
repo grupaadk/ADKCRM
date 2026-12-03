@@ -294,3 +294,43 @@ export const backfillKanbanTimestamps = mutation({
     return `Zaktualizowano: ${taskCount} zadań, ${orderCount} zleceń, ${pendingCount} szans.`;
   },
 });
+
+/**
+ * Migracja: usuwa przedrostek "ZAM_" z nazwy (numeru) istniejących zleceń w CRM.
+ * Prefiks ZAM_ pozostaje wyłącznie przy wysyłce do Fakturowni.
+ *
+ * Uruchomienie:
+ *   npx convex run migrations:stripZamPrefixFromOrders
+ */
+export const stripZamPrefixFromOrders = internalMutation({
+  args: {
+    cursor: v.optional(v.string()),
+  },
+  returns: v.object({
+    processed: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const result = await ctx.db
+      .query("orders")
+      .paginate({ numItems: BATCH_SIZE, cursor: args.cursor ?? null });
+
+    let processed = 0;
+    for (const order of result.page) {
+      if (order.name && /^ZAM_/i.test(order.name)) {
+        await ctx.db.patch(order._id, { name: order.name.replace(/^ZAM_/i, "") });
+        processed++;
+      }
+    }
+
+    if (!result.isDone) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.migrations.stripZamPrefixFromOrders,
+        { cursor: result.continueCursor },
+      );
+    }
+
+    return { processed, hasMore: !result.isDone };
+  },
+});

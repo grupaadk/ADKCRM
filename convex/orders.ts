@@ -66,7 +66,7 @@ export async function nextOrderNumber(ctx: MutationCtx): Promise<string> {
   }
 
   const number = maxN + 1;
-  return `ZAM_${number}/${mm}/${year}`;
+  return `${number}/${mm}/${year}`;
 }
 
 export const DEFAULT_DOCUMENTS = {

@@ -1,13 +1,13 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import { formatFakturowniaOrderNumber } from "../fakturownia";
 import { resolveFieldValue } from "../googleDrive";
 import { DEFAULT_DOCUMENTS } from "../orders";
 import schema from "../schema";
 
-describe("nextOrderNumber (ZAM_{N}/{MM}/{YYYY})", () => {
-  test("generates ZAM_1/{MM}/{YYYY} and increments sequentially within the month", async () => {
+describe("nextOrderNumber ({N}/{MM}/{YYYY})", () => {
+  test("generates 1/{MM}/{YYYY} and increments sequentially within the month", async () => {
     const t = convexTest(schema);
     const { userId, clientId } = await t.run(async (ctx) => {
       const uid = await ctx.db.insert("users", {
@@ -36,11 +36,11 @@ describe("nextOrderNumber (ZAM_{N}/{MM}/{YYYY})", () => {
     const first = await t.run((ctx) => ctx.db.get(firstId));
     const second = await t.run((ctx) => ctx.db.get(secondId));
 
-    expect(first?.name).toBe(`ZAM_1/${mm}/${year}`);
-    expect(second?.name).toBe(`ZAM_2/${mm}/${year}`);
+    expect(first?.name).toBe(`1/${mm}/${year}`);
+    expect(second?.name).toBe(`2/${mm}/${year}`);
   });
 
-  test("continues numbering seamlessly after legacy {N}/{MM}/{YYYY} orders in the same month", async () => {
+  test("continues numbering seamlessly after legacy ZAM_-prefixed orders in the same month", async () => {
     const t = convexTest(schema);
     const now = new Date();
     const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -61,7 +61,7 @@ describe("nextOrderNumber (ZAM_{N}/{MM}/{YYYY})", () => {
       });
       await ctx.db.insert("orders", {
         clientId: cid,
-        name: `5/${mm}/${year}`,
+        name: `ZAM_5/${mm}/${year}`,
         status: "measurement",
         statusChangedAt: Date.now(),
         documents: DEFAULT_DOCUMENTS,
@@ -75,7 +75,7 @@ describe("nextOrderNumber (ZAM_{N}/{MM}/{YYYY})", () => {
     const nextId = await asUser.mutation(api.orders.create, { clientId });
     const nextOrder = await t.run((ctx) => ctx.db.get(nextId));
 
-    expect(nextOrder?.name).toBe(`ZAM_6/${mm}/${year}`);
+    expect(nextOrder?.name).toBe(`6/${mm}/${year}`);
   });
 
   test("formatFakturowniaOrderNumber adds ZAM_ prefix to legacy numbers without duplicating it", () => {
@@ -154,5 +154,52 @@ describe("nextOrderNumber (ZAM_{N}/{MM}/{YYYY})", () => {
       fetchSpy.mockRestore();
       delete process.env.FAKTUROWNIA_API_TOKEN;
     }
+  });
+
+  test("stripZamPrefixFromOrders migration removes ZAM_ from existing orders without touching plain names", async () => {
+    const t = convexTest(schema);
+    const { orderWithPrefixId, orderWithoutPrefixId } = await t.run(async (ctx) => {
+      const uid = await ctx.db.insert("users", {
+        email: "admin@test.pl",
+        displayName: "Admin",
+        role: "admin",
+        isActive: true,
+      });
+      const cid = await ctx.db.insert("clients", {
+        firstName: "Jan",
+        lastName: "Kowalski",
+        source: "manual",
+        createdBy: uid,
+      });
+      const id1 = await ctx.db.insert("orders", {
+        clientId: cid,
+        name: "ZAM_7/11/2026",
+        status: "measurement",
+        statusChangedAt: Date.now(),
+        documents: DEFAULT_DOCUMENTS,
+        source: "manual",
+        createdBy: uid,
+      });
+      const id2 = await ctx.db.insert("orders", {
+        clientId: cid,
+        name: "8/11/2026",
+        status: "measurement",
+        statusChangedAt: Date.now(),
+        documents: DEFAULT_DOCUMENTS,
+        source: "manual",
+        createdBy: uid,
+      });
+      return { orderWithPrefixId: id1, orderWithoutPrefixId: id2 };
+    });
+
+    const result = await t.mutation(internal.migrations.stripZamPrefixFromOrders, {});
+    expect(result).toEqual({ processed: 1, hasMore: false });
+
+    const [updated, untouched] = await t.run(async (ctx) => [
+      await ctx.db.get(orderWithPrefixId),
+      await ctx.db.get(orderWithoutPrefixId),
+    ]);
+    expect(updated?.name).toBe("7/11/2026");
+    expect(untouched?.name).toBe("8/11/2026");
   });
 });
