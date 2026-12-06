@@ -1,6 +1,7 @@
 import { internalMutation, mutation } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { v } from "convex/values";
+import { normalizePhoneForDb } from "./lib/phone";
 
 const BATCH_SIZE = 100;
 
@@ -332,5 +333,129 @@ export const stripZamPrefixFromOrders = internalMutation({
     }
 
     return { processed, hasMore: !result.isDone };
+  },
+});
+
+const importClientValidator = v.object({
+  clientType: v.optional(v.union(v.literal("individual"), v.literal("business"))),
+  firstName: v.string(),
+  lastName: v.string(),
+  email: v.optional(v.string()),
+  phone: v.optional(v.string()),
+  nip: v.optional(v.string()),
+  companyName: v.optional(v.string()),
+  postalCode: v.optional(v.string()),
+  city: v.optional(v.string()),
+  street: v.optional(v.string()),
+  buildingNumber: v.optional(v.string()),
+  apartmentNumber: v.optional(v.string()),
+  source: v.union(v.literal("jotform"), v.literal("manual")),
+  createdBy: v.string(),
+});
+
+function normText(val?: string): string {
+  return (val ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normDigits(val?: string): string {
+  return (val ?? "").replace(/\D/g, "");
+}
+
+export const importClientsBatch = internalMutation({
+  args: {
+    clients: v.array(importClientValidator),
+    delayStepMs: v.optional(v.number()),
+  },
+  returns: v.object({
+    inserted: v.number(),
+    skipped: v.number(),
+    skippedNames: v.array(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.query("clients").collect();
+    const delayStepMs = args.delayStepMs ?? 500;
+
+    const existingEmails = new Set<string>();
+    const existingPhones = new Set<string>();
+    const existingNips = new Set<string>();
+    const existingNames = new Set<string>();
+    const existingCompanies = new Set<string>();
+
+    for (const c of existing) {
+      const email = normText(c.email);
+      if (email) existingEmails.add(email);
+      const phone = normDigits(normalizePhoneForDb(c.phone));
+      if (phone.length >= 7) existingPhones.add(phone);
+      const nip = normDigits(c.nip);
+      if (nip.length >= 9) existingNips.add(nip);
+      const fullName = `${normText(c.firstName)} ${normText(c.lastName)}`.trim();
+      if (fullName) existingNames.add(fullName);
+      const company = normText(c.companyName);
+      if (company) existingCompanies.add(company);
+    }
+
+    let inserted = 0;
+    let skipped = 0;
+    const skippedNames: string[] = [];
+
+    for (const item of args.clients) {
+      const email = normText(item.email);
+      const phoneFormatted = normalizePhoneForDb(item.phone);
+      const phoneDigits = normDigits(phoneFormatted);
+      const nipDigits = normDigits(item.nip);
+      const fullName = `${normText(item.firstName)} ${normText(item.lastName)}`.trim();
+      const company = normText(item.companyName);
+
+      const isDuplicate =
+        (email !== "" && existingEmails.has(email)) ||
+        (phoneDigits.length >= 7 && existingPhones.has(phoneDigits)) ||
+        (nipDigits.length >= 9 && existingNips.has(nipDigits)) ||
+        (fullName !== "" && existingNames.has(fullName)) ||
+        (company !== "" && existingCompanies.has(company));
+
+      if (isDuplicate) {
+        skipped++;
+        skippedNames.push(fullName || company || email || phoneDigits);
+        continue;
+      }
+
+      const clientId = await ctx.db.insert("clients", {
+        ...(item.clientType !== undefined ? { clientType: item.clientType } : {}),
+        firstName: item.firstName.trim(),
+        lastName: item.lastName.trim(),
+        ...(item.email?.trim() ? { email: item.email.trim() } : {}),
+        ...(phoneFormatted ? { phone: phoneFormatted } : {}),
+        ...(item.nip?.trim() ? { nip: item.nip.trim() } : {}),
+        ...(item.companyName?.trim() ? { companyName: item.companyName.trim() } : {}),
+        ...(item.postalCode?.trim() ? { postalCode: item.postalCode.trim() } : {}),
+        ...(item.city?.trim() ? { city: item.city.trim() } : {}),
+        ...(item.street?.trim() ? { street: item.street.trim() } : {}),
+        ...(item.buildingNumber?.trim() ? { buildingNumber: item.buildingNumber.trim() } : {}),
+        ...(item.apartmentNumber?.trim() ? { apartmentNumber: item.apartmentNumber.trim() } : {}),
+        source: item.source,
+        createdBy: item.createdBy,
+      });
+
+      await ctx.db.insert("clientEvents", {
+        clientId,
+        type: "created",
+        details: { source: item.source },
+        performedBy: item.createdBy,
+      });
+
+      await ctx.scheduler.runAfter(inserted * delayStepMs, api.googleDrive.createClientFolder, {
+        clientId,
+      });
+
+      if (email) existingEmails.add(email);
+      if (phoneDigits.length >= 7) existingPhones.add(phoneDigits);
+      if (nipDigits.length >= 9) existingNips.add(nipDigits);
+      if (fullName) existingNames.add(fullName);
+      if (company) existingCompanies.add(company);
+
+      inserted++;
+    }
+
+    return { inserted, skipped, skippedNames };
   },
 });

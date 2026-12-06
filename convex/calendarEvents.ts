@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { requireUser, requireRole } from "./lib/auth";
+import { requireUser } from "./lib/auth";
 
 // ─────────────────────────────────────────────
 //  EVENT TYPES
@@ -233,7 +233,7 @@ export const createEventType = mutation({
     defaultTimeMode: v.optional(v.union(v.literal("all_day"), v.literal("timed"))),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
     await ctx.db.insert("calendarEventTypes", {
       name: args.name,
       color: args.color,
@@ -261,7 +261,7 @@ export const updateEventType = mutation({
     defaultTimeMode: v.optional(v.union(v.literal("all_day"), v.literal("timed"), v.null())),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
     const { id, linkedOrderField, linkedSupplierId, linkedInstallationTeamId, defaultTimeMode, ...updates } = args;
     const filtered: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(updates)) {
@@ -286,7 +286,7 @@ export const updateEventType = mutation({
 export const deleteEventType = mutation({
   args: { id: v.id("calendarEventTypes") },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
     const inUse = await ctx.db
       .query("calendarEvents")
       .withIndex("by_type", (q) => q.eq("eventTypeId", args.id))

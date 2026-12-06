@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { query, mutation } from "./_generated/server";
-import { requireUser, requireRole, userIdentifier } from "./lib/auth";
+import { requireUser, userIdentifier } from "./lib/auth";
 
 export const list = query({
   args: {},
@@ -16,7 +16,7 @@ export const create = mutation({
     items: v.array(v.object({ title: v.string() })),
   },
   handler: async (ctx, args) => {
-    const user = await requireRole(ctx, "admin");
+    const user = await requireUser(ctx);
     if (!args.name.trim()) {
       throw new ConvexError("Nazwa szablonu nie może być pusta.");
     }
@@ -38,7 +38,7 @@ export const update = mutation({
     items: v.optional(v.array(v.object({ title: v.string() }))),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
     const existing = await ctx.db.get(args.templateId);
     if (!existing) throw new ConvexError("Szablon nie znaleziony.");
 
@@ -61,7 +61,7 @@ export const update = mutation({
 export const remove = mutation({
   args: { templateId: v.id("taskTemplates") },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
     const existing = await ctx.db.get(args.templateId);
     if (!existing) throw new ConvexError("Szablon nie znaleziony.");
     await ctx.db.delete(args.templateId);

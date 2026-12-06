@@ -432,7 +432,7 @@ export default function TemplateEditorPage() {
       <div className="space-y-6">
         <div>
           <Link
-            href="/admin/ustawienia"
+            href="/admin/konfiguracje?tab=szablony"
             className="text-sm text-slate-500 hover:text-slate-700"
           >
             &larr; Powrot do listy
@@ -448,7 +448,7 @@ export default function TemplateEditorPage() {
     return (
       <div className="space-y-4">
         <Link
-          href="/admin/ustawienia"
+          href="/admin/konfiguracje?tab=szablony"
           className="text-sm text-slate-500 hover:text-slate-700"
         >
           &larr; Powrot do listy
@@ -470,7 +470,7 @@ export default function TemplateEditorPage() {
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <Link
-            href="/admin/ustawienia"
+            href="/admin/konfiguracje?tab=szablony"
             className="text-sm text-slate-500 hover:text-slate-700"
           >
             &larr; Powrot do listy

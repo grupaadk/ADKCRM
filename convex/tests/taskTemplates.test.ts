@@ -64,4 +64,40 @@ describe("taskTemplates", () => {
     const afterDelete = await adminCtx.query(api.taskTemplates.list, {});
     expect(afterDelete).toHaveLength(0);
   });
+
+  test("allows non-admin authenticated users to create, update and remove task templates", async () => {
+    const t = convexTest(schema, modules);
+
+    const salesId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "sales@adkokna.pl",
+        displayName: "Sales User",
+        role: "sales",
+        isActive: true,
+      });
+    });
+
+    const salesCtx = t.withIdentity({
+      subject: salesId,
+      email: "sales@adkokna.pl",
+    });
+
+    const templateId = await salesCtx.mutation(api.taskTemplates.create, {
+      name: "Wycena",
+      items: [{ title: "Przygotuj ofertę" }],
+    });
+
+    await salesCtx.mutation(api.taskTemplates.update, {
+      templateId,
+      name: "Wycena zaktualizowana",
+    });
+
+    const templates = await salesCtx.query(api.taskTemplates.list, {});
+    expect(templates).toHaveLength(1);
+    expect(templates[0].name).toBe("Wycena zaktualizowana");
+
+    await salesCtx.mutation(api.taskTemplates.remove, { templateId });
+    const afterDelete = await salesCtx.query(api.taskTemplates.list, {});
+    expect(afterDelete).toHaveLength(0);
+  });
 });

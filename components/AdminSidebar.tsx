@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   UserCog,
   Settings,
+  SlidersHorizontal,
   ScrollText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -70,6 +71,7 @@ const mainItems: NavItem[] = [
 
 const adminItems: NavItem[] = [
   { href: "/admin/ustawienia", label: "Ustawienia", icon: Settings, exactMatch: true, roles: ["admin"] },
+  { href: "/admin/konfiguracje", label: "Konfiguracje", icon: SlidersHorizontal },
   { href: "/admin/ustawienia/uzytkownicy", label: "Użytkownicy", icon: UserCog, roles: ["admin"] },
   { href: "/admin/backups", label: "Kopie zapasowe", icon: Database, roles: ["admin"] },
   { href: "/admin/praca-it", label: "Praca IT", icon: Kanban, roles: ["admin"] },

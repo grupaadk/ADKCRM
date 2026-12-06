@@ -18,6 +18,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "/admin/szablony": "Szablony",
   "/admin/dokumenty": "Dokumenty",
   "/admin/ustawienia": "Ustawienia",
+  "/admin/konfiguracje": "Konfiguracje",
   "/admin/logi": "Logi systemu",
   "/admin/nowy": "Nowy klient",
   "/admin/oferta": "Oferty & Konfigurator CAD",
