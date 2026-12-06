@@ -62,12 +62,12 @@ export const statusUsageCounts = query({
 
 /**
  * Zapisuje cały rejestr (rename + kolor + kolejność + ukrywanie w jednym zapisie).
- * Tylko admin. Waliduje unikalność, obecność wszystkich kluczy bazowych, kolory.
+ * Dostępne dla zalogowanych użytkowników (sekcja Konfiguracje). Waliduje unikalność, obecność wszystkich kluczy bazowych, kolory.
  */
 export const saveStatuses = mutation({
   args: { statuses: v.array(statusDefValidator) },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "admin");
+    await requireUser(ctx);
 
     const keys = args.statuses.map((s) => s.key);
     if (new Set(keys).size !== keys.length) {

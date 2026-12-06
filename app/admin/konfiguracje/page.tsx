@@ -7,6 +7,9 @@ import { InstallationTeamsTab } from "./InstallationTeamsTab";
 import { TaskTemplatesTab } from "./TaskTemplatesTab";
 import { VatRateNamesTab } from "./VatRateNamesTab";
 import { SzablonyTab } from "./SzablonyTab";
+import { SuppliersTab } from "./SuppliersTab";
+import { CrmTab } from "./CrmTab";
+import { ServicesTab } from "./ServicesTab";
 
 type ConfigTab =
   | "wydatki"
@@ -14,7 +17,10 @@ type ConfigTab =
   | "ekipy-montazowe"
   | "szablony-zadan"
   | "nazwy-vat"
-  | "szablony";
+  | "szablony"
+  | "dostawcy"
+  | "crm"
+  | "uslugi";
 
 const TABS: Array<{ key: ConfigTab; label: string }> = [
   { key: "wydatki", label: "Kategorie wydatków" },
@@ -23,6 +29,9 @@ const TABS: Array<{ key: ConfigTab; label: string }> = [
   { key: "szablony-zadan", label: "Szablony zadań" },
   { key: "nazwy-vat", label: "Nazwy pozycji (VAT)" },
   { key: "szablony", label: "Szablony" },
+  { key: "dostawcy", label: "Dostawcy" },
+  { key: "crm", label: "CRM" },
+  { key: "uslugi", label: "Usługi" },
 ];
 
 export default function KonfiguracjePage() {
@@ -93,6 +102,9 @@ export default function KonfiguracjePage() {
       {activeTab === "szablony-zadan" && <TaskTemplatesTab />}
       {activeTab === "nazwy-vat" && <VatRateNamesTab />}
       {activeTab === "szablony" && <SzablonyTab />}
+      {activeTab === "dostawcy" && <SuppliersTab />}
+      {activeTab === "crm" && <CrmTab />}
+      {activeTab === "uslugi" && <ServicesTab />}
     </div>
   );
 }
