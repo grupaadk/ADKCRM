@@ -1901,6 +1901,16 @@ export default function OrderDetailPage({
   const deleteOrder = useAction(api.orders.deleteOrder);
   const sendOrderAddressSms = useAction(api.sms.sendOrderAddressSms);
   const me = useQuery(api.users.me);
+  const currentUserAuthorName = useMemo(() => {
+    const first = me?.firstName?.trim() || "";
+    const last = me?.lastName?.trim() || "";
+    if (first && last) return `${first} ${last}`;
+    const display = me?.displayName?.trim();
+    if (display) return display;
+    const partial = [first, last].filter(Boolean).join(" ").trim();
+    if (partial) return partial;
+    return me?.login?.trim() || "Ja";
+  }, [me]);
   const isAdmin = me?.role === "admin";
   const assignableUsers = useQuery(api.users.listAssignable) ?? [];
   const assignOrder = useMutation(api.orders.assignOrder);
@@ -2263,7 +2273,7 @@ export default function OrderDetailPage({
       !!currentSupplier?.isApiEnabled ||
       currentSupplier?.name?.toUpperCase().includes("EXALCO") ||
       currentSupplier?.name?.toUpperCase().includes("ALCO");
-    const authorName = me?.displayName ?? me?.login ?? "Ja";
+    const authorName = currentUserAuthorName;
 
     if (!qaMessage) {
       if (!hasExternalRef) {
@@ -2344,11 +2354,10 @@ export default function OrderDetailPage({
         newQa !== previousSavedQa
       ) {
         try {
-          const authorName = me?.displayName ?? me?.login ?? "Ja";
           await addCrmNote({
             orderId: orderIdTyped,
             deliveryIndex: targetIndex,
-            noteText: `[${authorName}]: ${newQa}`,
+            noteText: newQa,
           });
         } catch (crmErr) {
           console.error("Nie udało się przesłać zaktualizowanych odpowiedzi do CRM:", crmErr);
@@ -2480,8 +2489,7 @@ export default function OrderDetailPage({
     const noteContent = newSupplierNoteText.trim();
     setAddingSupplierNote(true);
 
-    const authorName = me?.displayName ?? me?.login ?? "Ja";
-    const textForExalco = `[${authorName}]: ${noteContent}`;
+    const authorName = currentUserAuthorName;
 
     let sentToCrm = false;
     let errorSending = false;
@@ -2498,7 +2506,7 @@ export default function OrderDetailPage({
         await addCrmNote({
           orderId: orderIdTyped,
           deliveryIndex: editingDeliveryIndex,
-          noteText: textForExalco,
+          noteText: noteContent,
         });
         sentToCrm = true;
       } catch (err) {
@@ -2591,14 +2599,11 @@ export default function OrderDetailPage({
     const noteItem = currentFeed.find((n) => n.id === noteId);
     if (!noteItem) return;
 
-    const authorName = me?.displayName ?? me?.login ?? "Ja";
-    const textForExalco = `[${authorName}]: ${noteItem.note}`;
-
     try {
       await addCrmNote({
         orderId: orderIdTyped,
         deliveryIndex: editingDeliveryIndex,
-        noteText: textForExalco,
+        noteText: noteItem.note,
       });
       const updatedFeed = currentFeed.map((n) =>
         n.id === noteId ? { ...n, sentToCrm: true, errorSending: false, errorMessage: undefined } : n
@@ -6126,8 +6131,7 @@ export default function OrderDetailPage({
                                             note: formatted,
                                             createdAt: Date.now(),
                                             createdBy: me?._id,
-                                            createdByName:
-                                              me?.displayName ?? me?.login ?? "Ja",
+                                            createdByName: currentUserAuthorName,
                                             senderType: "adk" as const,
                                             sentToCrm: false,
                                           },
@@ -6166,7 +6170,7 @@ export default function OrderDetailPage({
                                             note: nextText,
                                             createdAt: Date.now(),
                                             createdBy: me?._id,
-                                            createdByName: me?.displayName ?? me?.login ?? "Ja",
+                                            createdByName: currentUserAuthorName,
                                             senderType: "adk" as const,
                                             sentToCrm: false,
                                           },

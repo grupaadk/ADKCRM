@@ -69,6 +69,46 @@ export function userIdentifier(user: Doc<"users">): string {
   return user.email ?? user._id;
 }
 
+const GENERIC_COMPANY_NAMES = new Set([
+  "adk",
+  "adk okna",
+  "adkcrm",
+  "partner api",
+]);
+
+function isGenericCompanyName(value: string): boolean {
+  return GENERIC_COMPANY_NAMES.has(value.trim().toLowerCase());
+}
+
+/**
+ * Rozwiązuje czytelne Imię i Nazwisko zalogowanego użytkownika (nigdy nazwa firmy).
+ * Priorytet: przycięte `firstName + lastName` -> `displayName` -> `name` ->
+ * pojedyncze `firstName`/`lastName` -> `email` (login).
+ */
+export function resolveUserFullName(
+  user:
+    | Pick<Doc<"users">, "firstName" | "lastName" | "displayName" | "name" | "email">
+    | null
+    | undefined,
+): string | undefined {
+  if (!user) return undefined;
+  const first = user.firstName?.trim() || "";
+  const last = user.lastName?.trim() || "";
+  if (first && last) {
+    const combined = `${first} ${last}`;
+    if (!isGenericCompanyName(combined)) return combined;
+  }
+  const display = user.displayName?.trim();
+  if (display && !isGenericCompanyName(display)) return display;
+  const name = user.name?.trim();
+  if (name && !isGenericCompanyName(name)) return name;
+  const partial = [first, last].filter(Boolean).join(" ").trim();
+  if (partial && !isGenericCompanyName(partial)) return partial;
+  const email = user.email?.trim();
+  if (email && !isGenericCompanyName(email)) return email;
+  return undefined;
+}
+
 /**
  * Wariant nieblokujący — pobiera identifier z bieżącej sesji lub zwraca
  * `"anonymous"`. Używać tylko w miejscach, gdzie brak loginu jest dopuszczalny

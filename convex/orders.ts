@@ -2,7 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { query, mutation, action, internalMutation, MutationCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireUser, requireRole, userIdentifier } from "./lib/auth";
+import { requireUser, requireRole, userIdentifier, resolveUserFullName } from "./lib/auth";
 import { resolveStatuses, type StatusDef } from "../lib/statuses";
 import { notifyNewOrderMessage } from "./notifications";
 
@@ -774,7 +774,7 @@ export const update = mutation({
     if (Array.isArray(filtered.serviceDeliveries)) {
       const existingDeliveries = order.serviceDeliveries ?? [];
       const incomingDeliveries = filtered.serviceDeliveries as NonNullable<typeof order.serviceDeliveries>;
-      const userNameStr = user.displayName ?? user.name ?? user.email ?? userId;
+      const userNameStr = resolveUserFullName(user) ?? userId;
 
       filtered.serviceDeliveries = await Promise.all(
         incomingDeliveries.map(async (d, idx) => {
@@ -1890,7 +1890,7 @@ export const markAllDeliveryNotesSentToCrm = mutation({
     });
 
     if (updatedFeed.length === 0 && target.notes?.trim()) {
-      const userNameStr = user.displayName ?? user.name ?? user.email ?? userId;
+      const userNameStr = resolveUserFullName(user) ?? userId;
       updatedFeed = [
         {
           id: `${now}-${Math.random().toString(36).substring(2, 7)}`,
@@ -1906,7 +1906,7 @@ export const markAllDeliveryNotesSentToCrm = mutation({
 
     const qaMessage = formatProductQuestionsMessage(target.selectedProducts);
     if (qaMessage && !updatedFeed.some((n) => n.note.trim() === qaMessage.trim())) {
-      const userNameStr = user.displayName ?? user.name ?? user.email ?? userId;
+      const userNameStr = resolveUserFullName(user) ?? userId;
       updatedFeed = [
         {
           id: `product-qa-${now}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1957,7 +1957,7 @@ export const recordCrmNoteSent = mutation({
     }
 
     const now = Date.now();
-    const userNameStr = user.displayName ?? user.name ?? user.email ?? userId;
+    const userNameStr = resolveUserFullName(user) ?? userId;
     const next = deliveries.map((d, i) => {
       if (i !== args.deliveryIndex) return d;
       const history = d.crmNotesHistory ?? [];
@@ -2017,7 +2017,7 @@ export const addInternalSupplierNote = mutation({
     if (args.deliveryIndex < 0 || args.deliveryIndex >= deliveries.length) throw new ConvexError("Nieprawidłowa dostawa.");
     
     const now = Date.now();
-    const userNameStr = user.displayName ?? user.name ?? user.email ?? userId;
+    const userNameStr = resolveUserFullName(user) ?? userId;
     
     const next = deliveries.map((d, i) => {
       if (i !== args.deliveryIndex) return d;

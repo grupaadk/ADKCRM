@@ -154,24 +154,66 @@ export const exalcoWebhook = httpAction(async (ctx, request) => {
     if (typeof val === "string") return val.trim();
     if (typeof val === "object") {
       const obj = val as Record<string, unknown>;
-      return String(obj.name || obj.displayName || obj.userName || obj.authorName || obj.email || "").trim();
+      const firstLast = [obj.firstName ?? obj.imie, obj.lastName ?? obj.nazwisko]
+        .map((v) => (typeof v === "string" ? v.trim() : ""))
+        .filter(Boolean)
+        .join(" ");
+      return String(
+        obj.partnerUserName ||
+        obj.fullName ||
+        firstLast ||
+        obj.name ||
+        obj.displayName ||
+        obj.userName ||
+        obj.authorName ||
+        obj.email ||
+        ""
+      ).trim();
     }
     return String(val).trim();
   };
 
-  const authorName =
+  const rawAuthorName =
     extractName(dataObj.authorName) ||
     extractName(dataObj.author) ||
     extractName(dataObj.userName) ||
     extractName(dataObj.sender) ||
     extractName(dataObj.senderName) ||
-    (isRawNoteObj ? extractName(rawNoteObj.authorName) || extractName(rawNoteObj.author) || extractName(rawNoteObj.createdByName) || extractName(rawNoteObj.sender) || extractName(rawNoteObj.userName) : "") ||
+    (isRawNoteObj
+      ? extractName(rawNoteObj.authorName) ||
+        extractName(rawNoteObj.author) ||
+        extractName(rawNoteObj.createdByName) ||
+        extractName(rawNoteObj.sender) ||
+        extractName(rawNoteObj.userName)
+      : "") ||
     extractName(body.authorName) ||
     extractName(body.author) ||
     extractName(body.userName) ||
     extractName(body.sender) ||
     extractName(body.senderName) ||
     "";
+
+  const partnerUserName =
+    extractName(dataObj.partnerUserName) ||
+    extractName(dataObj.userFullName) ||
+    extractName(dataObj.fullName) ||
+    (isRawNoteObj
+      ? extractName(rawNoteObj.partnerUserName) ||
+        extractName(rawNoteObj.userFullName) ||
+        extractName(rawNoteObj.fullName)
+      : "") ||
+    extractName(body.partnerUserName) ||
+    extractName(body.userFullName) ||
+    extractName(body.fullName) ||
+    "";
+
+  const isGenericCompanyName = (name: string) =>
+    ["adk", "adk okna", "adkcrm", "partner api"].includes(name.trim().toLowerCase());
+
+  const authorName =
+    (rawAuthorName && !isGenericCompanyName(rawAuthorName) ? rawAuthorName : "") ||
+    partnerUserName ||
+    rawAuthorName;
 
   // Zawsze zapisz nadchodzącą notatkę z Exalco, niezależnie od statusu
   let noteSaved = false;

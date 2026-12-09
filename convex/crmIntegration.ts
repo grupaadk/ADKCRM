@@ -1,8 +1,36 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { action } from "./_generated/server";
+import type { ActionCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { v, ConvexError } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { formatProductQuestionsMessage } from "./orders";
 import { getSupplierOrderIssues } from "./lib/supplierOrderValidation";
+import { resolveUserFullName } from "./lib/auth";
+
+async function resolveAuthenticatedPartnerUserName(ctx: ActionCtx): Promise<string> {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) {
+    throw new ConvexError("Not authenticated");
+  }
+  const user: Doc<"users"> | null = await ctx.runQuery(
+    internal.users._internalGetUser,
+    { userId },
+  );
+  if (!user) {
+    throw new ConvexError("Not authenticated");
+  }
+  if (user.isActive !== true) {
+    throw new ConvexError("Account is inactive");
+  }
+  const identity = await ctx.auth.getUserIdentity();
+  return (
+    resolveUserFullName(user) ||
+    identity?.name?.trim() ||
+    identity?.email?.trim() ||
+    String(user._id)
+  );
+}
 
 export const sendDeliveryOrderToCrm = action({
   args: {
@@ -10,6 +38,8 @@ export const sendDeliveryOrderToCrm = action({
     deliveryIndex: v.number(),
   },
   handler: async (ctx, args): Promise<{ success: boolean; externalOrderId?: string; externalOrderNumber?: string }> => {
+    const partnerUserName = await resolveAuthenticatedPartnerUserName(ctx);
+
     // 1. Pobierz zlecenie
     const order = await ctx.runQuery(api.orders.getById, { orderId: args.orderId });
     if (!order) {
@@ -77,6 +107,9 @@ export const sendDeliveryOrderToCrm = action({
       adkOrderId: String(order._id),
       valueNetto: delivery.netAmount,
       notes: notesCombined,
+      partnerUserName,
+      senderName: partnerUserName,
+      authorName: "ADK Okna",
       webhookUrl,
       callbackUrl: webhookUrl,
     };
@@ -95,6 +128,7 @@ export const sendDeliveryOrderToCrm = action({
       headers: {
         "Content-Type": "application/json",
         "X-Api-Key": supplier.apiKey,
+        "X-Partner-User": encodeURIComponent(partnerUserName),
       },
       body: JSON.stringify(payload),
     });
@@ -144,6 +178,8 @@ export const addNoteToCrmOrder = action({
     noteText: v.string(),
   },
   handler: async (ctx, args): Promise<unknown> => {
+    const partnerUserName = await resolveAuthenticatedPartnerUserName(ctx);
+
     const order = await ctx.runQuery(api.orders.getById, { orderId: args.orderId });
     if (!order) throw new ConvexError("Nie znaleziono zlecenia.");
     const delivery = order.serviceDeliveries?.[args.deliveryIndex];
@@ -167,10 +203,14 @@ export const addNoteToCrmOrder = action({
       headers: {
         "Content-Type": "application/json",
         "X-Api-Key": supplier.apiKey,
+        "X-Partner-User": encodeURIComponent(partnerUserName),
       },
       body: JSON.stringify({
         orderIdOrNumber: delivery.externalOrderNumber,
         notes: args.noteText,
+        partnerUserName,
+        senderName: partnerUserName,
+        authorName: "ADK Okna",
       }),
     });
 
@@ -202,6 +242,7 @@ export const uploadFileToCrmOrder = action({
     externalOrderNumber: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<unknown> => {
+    await resolveAuthenticatedPartnerUserName(ctx);
     const order = await ctx.runQuery(api.orders.getById, { orderId: args.orderId });
     if (!order) throw new ConvexError("Nie znaleziono zlecenia.");
     const delivery = order.serviceDeliveries?.[args.deliveryIndex];

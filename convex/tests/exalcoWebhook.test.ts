@@ -1086,5 +1086,258 @@ describe("Exalco Webhook Delivery Date Logic", () => {
     expect(notifs[0].type).toBe("order_message");
     expect(notifs[0].title).toContain("Exalco");
   });
+
+  test("sendDeliveryOrderToCrm includes trimmed firstName+lastName as partnerUserName and rejects unauthenticated calls", async () => {
+    const t = convexTest(schema);
+    const userId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "jan.kowalski@adk.pl",
+        firstName: "  Jan  ",
+        lastName: "  Kowalski  ",
+        displayName: "ADK Okna",
+        role: "sales",
+        isActive: true,
+      });
+    });
+    const asJan = t.withIdentity({ subject: userId });
+
+    const supplierId = await t.run(async (ctx) => {
+      return await ctx.db.insert("suppliers", {
+        name: "Exalco",
+        isActive: true,
+        isApiEnabled: true,
+        apiEndpoint: "https://crm.example.com",
+        apiKey: "pk_live_test",
+        createdBy: "test-user",
+      });
+    });
+
+    const clientId = await asJan.mutation(api.clients.create, {
+      firstName: "Klient",
+      lastName: "Testowy",
+    });
+
+    const orderId = await asJan.mutation(api.orders.create, {
+      clientId,
+      name: "ZL/2026/100",
+    });
+
+    await asJan.mutation(api.orders.update, {
+      orderId,
+      serviceDeliveries: [
+        {
+          serviceName: "Okna ALU",
+          supplierId,
+          netAmount: 12500,
+          notesFeed: [
+            {
+              id: "note-1",
+              note: "Proszę o wycenę",
+              createdAt: 1000,
+              createdByName: "Jan Kowalski",
+              sentToCrm: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | null = null;
+    let capturedHeaders: Record<string, string> | null = null;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(
+        JSON.stringify({ success: true, orderId: "ext-100", orderNumber: "ZL/2026/100" }),
+        { status: 201 },
+      );
+    }) as typeof fetch;
+
+    try {
+      // Unauthenticated call must reject before calling fetch
+      await expect(
+        t.action(api.crmIntegration.sendDeliveryOrderToCrm, {
+          orderId,
+          deliveryIndex: 0,
+        }),
+      ).rejects.toThrow("Not authenticated");
+      expect(capturedBody).toBeNull();
+
+      await asJan.action(api.crmIntegration.sendDeliveryOrderToCrm, {
+        orderId,
+        deliveryIndex: 0,
+      });
+
+      expect(capturedBody).not.toBeNull();
+      expect(capturedBody!.partnerUserName).toBe("Jan Kowalski");
+      expect(capturedBody!.senderName).toBe("Jan Kowalski");
+      expect(capturedBody!.authorName).toBe("ADK Okna");
+      expect(capturedHeaders?.["X-Partner-User"]).toBe(encodeURIComponent("Jan Kowalski"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("addNoteToCrmOrder sends logged-in user name (with Polish chars and login fallback) in partnerUserName", async () => {
+    const t = convexTest(schema);
+    const polishUserId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "lukasz.zolc",
+        firstName: "Łukasz",
+        lastName: "Żółć",
+        role: "sales",
+        isActive: true,
+      });
+    });
+    const fallbackUserId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "m.nowak@adk.pl",
+        role: "sales",
+        isActive: true,
+      });
+    });
+
+    const asPolishUser = t.withIdentity({ subject: polishUserId });
+    const asFallbackUser = t.withIdentity({ subject: fallbackUserId });
+
+    const supplierId = await t.run(async (ctx) => {
+      return await ctx.db.insert("suppliers", {
+        name: "Exalco",
+        isActive: true,
+        isApiEnabled: true,
+        apiEndpoint: "https://crm.example.com",
+        apiKey: "pk_live_test",
+        createdBy: "test-user",
+      });
+    });
+
+    const clientId = await asPolishUser.mutation(api.clients.create, {
+      firstName: "Klient",
+      lastName: "Kowalski",
+    });
+
+    const orderId = await asPolishUser.mutation(api.orders.create, {
+      clientId,
+      name: "ZL/2026/101",
+    });
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch(orderId, {
+        serviceDeliveries: [
+          {
+            serviceName: "Okna ALU",
+            supplierId,
+            externalOrderNumber: "EX-101",
+            externalOrderId: "ext-101",
+          },
+        ],
+      });
+    });
+
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+      });
+      return new Response(JSON.stringify({ success: true, orderId: "ext-101", notes: [] }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    try {
+      await asPolishUser.action(api.crmIntegration.addNoteToCrmOrder, {
+        orderId,
+        deliveryIndex: 0,
+        noteText: "Zaliczka 7 800 brutto",
+      });
+
+      await asFallbackUser.action(api.crmIntegration.addNoteToCrmOrder, {
+        orderId,
+        deliveryIndex: 0,
+        noteText: "Potwierdzam termin",
+      });
+
+      expect(calls).toHaveLength(2);
+
+      expect(calls[0].url).toBe("https://crm.example.com/api/partner/orders/add-note");
+      expect(calls[0].body).toMatchObject({
+        orderIdOrNumber: "EX-101",
+        notes: "Zaliczka 7 800 brutto",
+        partnerUserName: "Łukasz Żółć",
+        senderName: "Łukasz Żółć",
+        authorName: "ADK Okna",
+      });
+      expect(calls[0].headers["X-Partner-User"]).toBe(encodeURIComponent("Łukasz Żółć"));
+
+      expect(calls[1].body).toMatchObject({
+        orderIdOrNumber: "EX-101",
+        notes: "Potwierdzam termin",
+        partnerUserName: "m.nowak@adk.pl",
+        senderName: "m.nowak@adk.pl",
+        authorName: "ADK Okna",
+      });
+
+      const order = await t.run(async (ctx) => ctx.db.get(orderId));
+      const feed = order?.serviceDeliveries?.[0]?.notesFeed ?? [];
+      expect(feed[0].createdByName).toBe("m.nowak@adk.pl");
+      expect(feed[1].createdByName).toBe("Łukasz Żółć");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("exalcoWebhook extracts partnerUserName when authorName is generic company name", async () => {
+    const t = convexTest(schema);
+    const asUser = await setupAuthContext(t);
+
+    const supplierId = await t.run(async (ctx) => {
+      return await ctx.db.insert("suppliers", {
+        name: "Exalco",
+        isActive: true,
+        isApiEnabled: true,
+        createdBy: "test-user",
+      });
+    });
+
+    const clientId = await asUser.mutation(api.clients.create, {
+      firstName: "Ewa",
+      lastName: "Kowalczyk",
+    });
+
+    const orderId = await asUser.mutation(api.orders.create, { clientId });
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch(orderId, {
+        serviceDeliveries: [
+          {
+            serviceName: "Okna ALU",
+            supplierId,
+            externalOrderNumber: "EX-9988",
+          },
+        ],
+      });
+    });
+
+    const res = await t.fetch("/api/webhooks/exalco", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderIdOrNumber: "EX-9988",
+        notes: "Wiadomość z partnerUserName",
+        authorName: "ADK Okna",
+        partnerUserName: "Jan Kowalski",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const order = await t.run(async (ctx) => ctx.db.get(orderId));
+    const feed = order?.serviceDeliveries?.[0]?.notesFeed ?? [];
+    expect(feed).toHaveLength(1);
+    expect(feed[0].createdByName).toBe("Exalco · Jan Kowalski");
+  });
 });
 
