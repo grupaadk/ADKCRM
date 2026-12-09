@@ -1164,10 +1164,10 @@ export default function OpportunityDetailPage({
                 onSave={(v) => save("leadSource", v || null)}
               />
               <InlineEdit
-                label="Identyfikator Kanban"
+                label="Tekst własny (Kanban / Drive)"
                 value={opp.customText ?? ""}
                 placeholder="np. KOWALSKI – Zabudowa tarasu"
-                onSave={(v) => save("customText", v || null)}
+                onSave={(v) => save("customText", v.trim() || null)}
               />
             </div>
           </div>

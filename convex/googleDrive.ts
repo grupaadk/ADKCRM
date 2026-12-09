@@ -1266,6 +1266,48 @@ export const listFolders = action({
   },
 });
 
+function sanitizeDriveSegment(value?: string | null): string {
+  return (value ?? "").replace(/[/\\:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function buildDatedCustomTextFolderName(
+  customText: string | null | undefined,
+  fallbackName: string,
+  date: Date = new Date(),
+): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const segment = sanitizeDriveSegment(customText) || fallbackName;
+  return `${yyyy}-${mm}-${dd}_${segment}`;
+}
+
+/**
+ * Buduje nazwę podfolderu szansy sprzedaży w Google Drive zgodnie z konwencją:
+ * `RRRR-MM-DD_TekstWłasny` (z fallbackiem `Szansa`, gdy brak `customText`).
+ */
+export function buildOpportunityFolderName(
+  opp: {
+    customText?: string | null;
+  },
+  date: Date = new Date(),
+): string {
+  return buildDatedCustomTextFolderName(opp.customText, "Szansa", date);
+}
+
+/**
+ * Buduje nazwę podfolderu zlecenia w Google Drive zgodnie z konwencją:
+ * `RRRR-MM-DD_TekstWłasny` (z fallbackiem `Zlecenie`, gdy brak `customText`).
+ */
+export function buildOrderFolderName(
+  order: {
+    customText?: string | null;
+  },
+  date: Date = new Date(),
+): string {
+  return buildDatedCustomTextFolderName(order.customText, "Zlecenie", date);
+}
+
 export const createClientFolderForOpportunity = action({
   args: {
     opportunityId: v.id("pendingJotformSubmissions"),
@@ -1356,17 +1398,8 @@ export const createClientFolderForOpportunity = action({
         clientFolderId,
       );
 
-      // Krok 3: Utwórz podfolder szansy — RRRR-MM-DD_TekstWłasny_Miasto_Ulica_Usługa
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const dd = String(now.getDate()).padStart(2, "0");
-      const segments: string[] = [`${yyyy}-${mm}-${dd}`];
-      if (opp.customText) segments.push(opp.customText);
-      if (opp.city) segments.push(opp.city);
-      if (opp.street) segments.push(opp.street);
-      if (opp.services && opp.services.length > 0) segments.push(opp.services.join("-"));
-      const opportunityFolderName = segments.join("_");
+      // Krok 3: Utwórz podfolder szansy — RRRR-MM-DD_TekstWłasny
+      const opportunityFolderName = buildOpportunityFolderName(opp);
 
       await log("info", "creating opportunity folder", { opportunityFolderName, parentId: salesOpportunitiesFolderId });
       const opportunityFolderId = await findOrCreateDriveFolder(
@@ -1524,13 +1557,11 @@ export const createOrderFolder = action({
       );
 
       // Krok 3: Utwórz podfolder zlecenia wewnątrz "Zlecenia"
-      // Konwencja: YYYY-MM-DD_TekstWłasny
-      const date = new Date(order._creationTime || Date.now());
-      const yyyy = date.getFullYear();
-      const mm = String(date.getMonth() + 1).padStart(2, "0");
-      const dd = String(date.getDate()).padStart(2, "0");
-      const customText = (order.customText?.trim()) || "Zlecenie";
-      const orderFolderName = `${yyyy}-${mm}-${dd}_${customText}`;
+      // Konwencja: RRRR-MM-DD_TekstWłasny
+      const orderFolderName = buildOrderFolderName(
+        order,
+        new Date(order._creationTime || Date.now()),
+      );
 
       await log("info", "creating order folder", { orderFolderName, parentId: zleceniaFolderId });
       const { id: folderId, url: folderUrl } = await createDriveFolder(

@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test, describe } from "vitest";
 import { api } from "../_generated/api";
+import { buildOpportunityFolderName, buildOrderFolderName } from "../googleDrive";
 import schema from "../schema";
 
 type TestRuntime = ReturnType<typeof convexTest>;
@@ -349,5 +350,78 @@ describe("Sales Opportunity Creation & Field Integrity", () => {
     expect(emptyOpp?.price).toBe(0);
     expect(emptyOpp?.cost).toBe(0);
     expect(emptyOpp?.profit).toBe(0);
+  });
+
+  test("trims customText during opportunity creation and update, and uses it in Google Drive folder naming", async () => {
+    const t = convexTest(schema);
+    const asUser = await setupAuthContext(t);
+
+    const oppId = await asUser.mutation(api.salesOpportunities.createManualOpportunity, {
+      firstName: "Jan",
+      lastName: "Kowalski",
+      city: "Warszawa",
+      street: "ul. Słoneczna",
+      investmentCity: "Piaseczno",
+      investmentStreet: "ul. Leśna",
+      services: ["Pergola", "Rolety"],
+      customText: "  Taras / Etap 1  ",
+    });
+
+    const blankOppId = await asUser.mutation(api.salesOpportunities.createManualOpportunity, {
+      firstName: "Anna",
+      lastName: "Nowak",
+      services: ["Okna"],
+      customText: "   ",
+    });
+
+    const opp = await t.query(api.salesOpportunities.getSalesOpportunity, { opportunityId: oppId });
+    const blankOpp = await t.query(api.salesOpportunities.getSalesOpportunity, { opportunityId: blankOppId });
+
+    expect(opp?.customText).toBe("Taras / Etap 1");
+    expect(blankOpp?.customText).toBeUndefined();
+
+    const fixedDate = new Date("2026-12-09T12:00:00Z");
+    expect(
+      buildOpportunityFolderName(
+        {
+          customText: opp?.customText,
+        },
+        fixedDate,
+      ),
+    ).toBe("2026-12-09_Taras Etap 1");
+
+    expect(
+      buildOpportunityFolderName(
+        {
+          customText: blankOpp?.customText,
+        },
+        fixedDate,
+      ),
+    ).toBe("2026-12-09_Szansa");
+
+    expect(
+      buildOrderFolderName(
+        {
+          customText: opp?.customText,
+        },
+        fixedDate,
+      ),
+    ).toBe("2026-12-09_Taras Etap 1");
+
+    expect(
+      buildOrderFolderName(
+        {
+          customText: blankOpp?.customText,
+        },
+        fixedDate,
+      ),
+    ).toBe("2026-12-09_Zlecenie");
+
+    await asUser.mutation(api.salesOpportunities.updateOpportunity, {
+      opportunityId: oppId,
+      customText: "  Taras Etap 2  ",
+    });
+    const updatedOpp = await t.query(api.salesOpportunities.getSalesOpportunity, { opportunityId: oppId });
+    expect(updatedOpp?.customText).toBe("Taras Etap 2");
   });
 });

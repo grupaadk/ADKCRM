@@ -125,6 +125,7 @@ export default function NewOpportunityForm({
 
   // Opportunity Details Fields
   const [selectedServices, setSelectedServices] = useState<string[]>([]);
+  const [customText, setCustomText] = useState("");
   const [leadSource, setLeadSource] = useState<string>("Telefon / Kontakt bezpośredni");
   const [notes, setNotes] = useState("");
 
@@ -165,6 +166,12 @@ export default function NewOpportunityForm({
     // Validation: Services
     if (selectedServices.length === 0) {
       setError("Wybierz przynajmniej jedną usługę dla tej szansy sprzedaży.");
+      return;
+    }
+
+    // Validation: Tekst własny
+    if (!customText.trim()) {
+      setError("Podaj tekst własny dla szansy sprzedaży (wymagany do nazwy folderu Google Drive).");
       return;
     }
 
@@ -241,6 +248,7 @@ export default function NewOpportunityForm({
         email: finalEmail,
         city: finalCity,
         services: selectedServices,
+        customText: customText.trim() || undefined,
         leadSource: leadSource.trim() || undefined,
         comment: notes.trim() || undefined,
         price: 0,
@@ -957,6 +965,30 @@ export default function NewOpportunityForm({
               </div>
             </div>
 
+            {/* Tekst własny */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Tekst własny <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={customText}
+                onChange={(e) => {
+                  setCustomText(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="np. KOWALSKI – Zabudowa tarasu"
+                className={`w-full px-3 py-2 rounded-xl border text-xs bg-white focus:outline-hidden focus:border-teal-600 transition ${
+                  !customText.trim() && error ? "border-red-400" : "border-slate-300"
+                }`}
+              />
+              <p className="mt-1 text-[10px] text-slate-400">
+                Wymagany do nazwy folderu Google Drive:{" "}
+                <span className="font-mono text-slate-500">RRRR-MM-DD_TekstWłasny</span>
+              </p>
+            </div>
+
             {/* Źródło pozyskania */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -1076,6 +1108,12 @@ export default function NewOpportunityForm({
                 <span className="text-slate-500">Usługi:</span>
                 <span className="font-bold text-teal-700">
                   {selectedServices.length > 0 ? `${selectedServices.length} wybrane` : "0 (wybierz)"}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500">Tekst własny:</span>
+                <span className={`font-semibold truncate max-w-[65%] ${customText.trim() ? "text-slate-800" : "text-amber-600"}`}>
+                  {customText.trim() || "Brak (uzupełnij)"}
                 </span>
               </div>
               <div className="flex justify-between items-center">

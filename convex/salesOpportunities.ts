@@ -164,6 +164,7 @@ export const createManualOpportunity = mutation({
       lastName: lastName.trim(),
       email: email?.trim() || undefined,
       phone: normalizedPhone,
+      customText: rest.customText?.trim() || undefined,
       street: street?.trim() || undefined,
       buildingNumber: buildingNumber?.trim() || undefined,
       apartmentNumber: apartmentNumber?.trim() || undefined,
@@ -468,6 +469,8 @@ export const updateOpportunity = mutation({
     for (const [key, value] of Object.entries(rest)) {
       if (value === null) {
         patch[key] = undefined;
+      } else if (key === "customText" && typeof value === "string") {
+        patch[key] = value.trim() || undefined;
       } else if (value !== undefined) {
         patch[key] = value;
       }
