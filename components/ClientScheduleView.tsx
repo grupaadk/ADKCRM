@@ -114,6 +114,7 @@ export default function ClientScheduleView({
   const [zoom, setZoom] = useState<ZoomLevel>("week");
   const [isPanning, setIsPanning] = useState(false);
   const [selectedBar, setSelectedBar] = useState<SelectedBarInfo | null>(null);
+  const [lastSelectedBar, setLastSelectedBar] = useState<SelectedBarInfo | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const panStateRef = useRef<{
@@ -613,7 +614,7 @@ export default function ClientScheduleView({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedBar({
+                                  const nextInfo: SelectedBarInfo = {
                                     orderName: orderTitle,
                                     city: order.investmentCity,
                                     stageLabel: bar.label,
@@ -624,7 +625,9 @@ export default function ClientScheduleView({
                                     start: bar.start,
                                     end: bar.end,
                                     spanDays,
-                                  });
+                                  };
+                                  setSelectedBar(nextInfo);
+                                  setLastSelectedBar(nextInfo);
                                 }}
                                 style={{
                                   left: leftPx,
@@ -678,104 +681,126 @@ export default function ClientScheduleView({
               </div>
             </div>
 
-            {/* Wysuwany od dołu panel szczegółów etapu (wyłącznie dane widoczne dla klienta) */}
-            {selectedBar && (() => {
-              const statusMeta = getStageStatusMeta(selectedBar.stageStatus);
+            {/* Wysuwany od dołu pełnoszerokościowy panel szczegółów etapu (wyłącznie dane widoczne dla klienta) */}
+            {(() => {
+              const isOpen = Boolean(selectedBar);
+              const displayBar = selectedBar ?? lastSelectedBar;
+              const statusMeta = displayBar
+                ? getStageStatusMeta(displayBar.stageStatus)
+                : null;
               return (
                 <div
-                  className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/30 backdrop-blur-[1px]"
-                  onClick={() => setSelectedBar(null)}
+                  className="fixed inset-0 z-50"
+                  style={{ pointerEvents: isOpen ? "auto" : "none" }}
+                  aria-hidden={!isOpen}
                 >
+                  {/* Tło z płynnym fade */}
+                  <div
+                    onClick={() => setSelectedBar(null)}
+                    className="absolute inset-0 bg-slate-900/35 backdrop-blur-[1px] transition-opacity duration-300 ease-out"
+                    style={{ opacity: isOpen ? 1 : 0 }}
+                  />
+
+                  {/* Panel na całą szerokość ekranu, płynnie wysuwany od dołu */}
                   <div
                     role="dialog"
-                    aria-modal="true"
-                    aria-label={`Szczegóły etapu ${selectedBar.stageLabel}`}
+                    aria-modal={isOpen}
+                    aria-label={
+                      displayBar
+                        ? `Szczegóły etapu ${displayBar.stageLabel}`
+                        : "Szczegóły etapu"
+                    }
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-2xl rounded-t-2xl bg-white border-t border-x border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden animate-in slide-in-from-bottom duration-200"
+                    style={{
+                      transform: isOpen ? "translateY(0)" : "translateY(100%)",
+                    }}
+                    className="absolute inset-x-0 bottom-0 w-full rounded-t-2xl bg-white border-t border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform overflow-hidden"
                   >
-                    <div className="pt-2 pb-1 flex justify-center">
-                      <div className="w-10 h-1 rounded-full bg-slate-300" />
+                    <div className="pt-2.5 pb-1 flex justify-center">
+                      <div className="w-12 h-1 rounded-full bg-slate-300" />
                     </div>
 
-                    <div className="px-5 pb-5 pt-1 space-y-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              style={{ backgroundColor: selectedBar.stageColor }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
-                            >
-                              {selectedBar.stageLabel}
-                            </span>
-                            <h2 className="text-sm font-bold text-slate-900 truncate">
-                              {selectedBar.orderName}
-                            </h2>
-                          </div>
-                          {selectedBar.city && (
-                            <div className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
-                              <MapPin className="size-3.5 text-slate-400 shrink-0" />
-                              <span>{selectedBar.city}</span>
-                            </div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedBar(null)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
-                          title="Zamknij"
-                        >
-                          <X className="size-4" />
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                            Termin realizacji etapu
-                          </div>
-                          <div className="mt-1 text-xs font-bold text-slate-800 tabular-nums">
-                            {formatPlDate(selectedBar.start)} –{" "}
-                            {formatPlDate(selectedBar.end)}{" "}
-                            <span className="font-medium text-slate-500">
-                              ({selectedBar.spanDays} dn.)
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                            Status etapu
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            {statusMeta ? (
+                    {displayBar && (
+                      <div className="px-5 sm:px-8 pb-6 pt-1 space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2.5">
                               <span
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                                style={{ backgroundColor: displayBar.stageColor }}
+                                className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
                               >
-                                {selectedBar.stageStatus === "completed" ? (
-                                  <CheckCircle2 className="size-3.5 shrink-0" />
-                                ) : (
-                                  <span
-                                    className="size-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: statusMeta.color }}
-                                  />
-                                )}
-                                {statusMeta.label}
+                                {displayBar.stageLabel}
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 border border-slate-200">
-                                Zaplanowany
-                              </span>
+                              <h2 className="text-base font-bold text-slate-900 truncate">
+                                {displayBar.orderName}
+                              </h2>
+                            </div>
+                            {displayBar.city && (
+                              <div className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
+                                <MapPin className="size-3.5 text-slate-400 shrink-0" />
+                                <span>{displayBar.city}</span>
+                              </div>
                             )}
-                            {selectedBar.stageStatus === "completed" &&
-                              selectedBar.completedAt && (
-                                <span className="text-[11px] font-medium text-emerald-700 tabular-nums">
-                                  ({formatPlDate(selectedBar.completedAt)})
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBar(null)}
+                            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
+                            title="Zamknij (Esc)"
+                          >
+                            <X className="size-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                              Termin realizacji etapu
+                            </div>
+                            <div className="mt-1 text-sm font-bold text-slate-800 tabular-nums">
+                              {formatPlDate(displayBar.start)} –{" "}
+                              {formatPlDate(displayBar.end)}{" "}
+                              <span className="text-xs font-medium text-slate-500">
+                                ({displayBar.spanDays} dn.)
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                              Status etapu
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                              {statusMeta ? (
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold border ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                                >
+                                  {displayBar.stageStatus === "completed" ? (
+                                    <CheckCircle2 className="size-3.5 shrink-0" />
+                                  ) : (
+                                    <span
+                                      className="size-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: statusMeta.color }}
+                                    />
+                                  )}
+                                  {statusMeta.label}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                                  Zaplanowany
                                 </span>
                               )}
+                              {displayBar.stageStatus === "completed" &&
+                                displayBar.completedAt && (
+                                  <span className="text-xs font-medium text-emerald-700 tabular-nums">
+                                    ({formatPlDate(displayBar.completedAt)})
+                                  </span>
+                                )}
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               );

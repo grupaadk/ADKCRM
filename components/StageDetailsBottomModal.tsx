@@ -46,10 +46,11 @@ function formatPlDateTime(ts?: number): string {
 }
 
 type StageDetailsBottomModalProps = Readonly<{
-  orderId: Id<"orders">;
+  open: boolean;
+  orderId: Id<"orders"> | null;
   orderTitle: string;
   clientName: string;
-  stage: ScheduleStageDef;
+  stage: ScheduleStageDef | null;
   startDate?: number;
   endDate?: number;
   visibleToClient: boolean;
@@ -63,6 +64,7 @@ type StageDetailsBottomModalProps = Readonly<{
 }>;
 
 export default function StageDetailsBottomModal({
+  open,
   orderId,
   orderTitle,
   clientName,
@@ -86,19 +88,22 @@ export default function StageDetailsBottomModal({
   const [savingNote, setSavingNote] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
 
+  const stageKey = stage?.key ?? "";
+
   // Synchronizuj pole notatki przy zmianie wybranego etapu / zlecenia
   useEffect(() => {
     setNoteInput(internalNote ?? "");
-  }, [orderId, stage.key, internalNote]);
+  }, [orderId, stageKey, internalNote]);
 
-  // Zamknięcie klawiszem Escape
+  // Zamknięcie klawiszem Escape (aktywne tylko gdy otwarty)
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [open, onClose]);
 
   const spanDays =
     startDate && endDate
@@ -110,7 +115,7 @@ export default function StageDetailsBottomModal({
   const isNoteDirty = noteInput.trim() !== (internalNote ?? "").trim();
 
   const handleSelectStatus = async (next: ScheduleStageStatus | null) => {
-    if (savingStatus) return;
+    if (!orderId || !stage || savingStatus) return;
     setSavingStatus(true);
     try {
       await updateDetails({
@@ -134,7 +139,7 @@ export default function StageDetailsBottomModal({
   };
 
   const handleSaveNote = async () => {
-    if (savingNote) return;
+    if (!orderId || !stage || savingNote) return;
     setSavingNote(true);
     try {
       await updateDetails({
@@ -154,273 +159,291 @@ export default function StageDetailsBottomModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-[1px]"
-      onClick={onClose}
+      className="fixed inset-0 z-[100]"
+      style={{ pointerEvents: open ? "auto" : "none" }}
+      aria-hidden={!open}
     >
+      {/* Tło z płynnym fade */}
+      <div
+        onClick={onClose}
+        className="absolute inset-0 bg-slate-900/35 backdrop-blur-[1px] transition-opacity duration-300 ease-out"
+        style={{ opacity: open ? 1 : 0 }}
+      />
+
+      {/* Panel na całą szerokość ekranu, płynnie wysuwany od dołu */}
       <div
         role="dialog"
-        aria-modal="true"
-        aria-label={`Szczegóły etapu ${stage.label}`}
+        aria-modal={open}
+        aria-label={stage ? `Szczegóły etapu ${stage.label}` : "Szczegóły etapu"}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl rounded-t-2xl bg-white border-t border-x border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden animate-in slide-in-from-bottom duration-200"
+        style={{
+          transform: open ? "translateY(0)" : "translateY(100%)",
+        }}
+        className="absolute inset-x-0 bottom-0 w-full rounded-t-2xl bg-white border-t border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform overflow-hidden"
       >
         {/* Drag handle indicator */}
-        <div className="pt-2 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-slate-300" />
+        <div className="pt-2.5 pb-1 flex justify-center">
+          <div className="w-12 h-1 rounded-full bg-slate-300" />
         </div>
 
-        {/* Header */}
-        <div className="px-5 pb-3.5 pt-1 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
-                style={{ backgroundColor: stage.color }}
-              >
-                {stage.label}
-              </span>
-              <h2 className="text-sm font-bold text-slate-900 truncate">
-                {orderTitle}
-              </h2>
-              <span className="text-xs text-slate-400 truncate">
-                • {clientName}
-              </span>
-            </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <Calendar className="size-3.5 text-slate-400" />
-                {formatPlDate(startDate)} – {formatPlDate(endDate ?? startDate)}
-                {spanDays !== null && (
-                  <span className="text-slate-400">({spanDays} dn.)</span>
-                )}
-              </span>
-
-              {stage.clientAllowed ? (
-                <button
-                  type="button"
-                  onClick={() => onToggleClientVisibility?.(!visibleToClient)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                    visibleToClient
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                      : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70"
-                  }`}
-                  title="Kliknij, aby przełączyć widoczność tego etapu pod linkiem klienta"
-                >
-                  {visibleToClient ? (
-                    <>
-                      <Eye className="size-3" />
-                      Widoczny dla klienta
-                    </>
-                  ) : (
-                    <>
-                      <EyeOff className="size-3" />
-                      Ukryty dla klienta
-                    </>
-                  )}
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  <Lock className="size-3" />
-                  Etap wewnętrzny (niedostępny dla klienta)
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isCoreStageKey(stage.key) && onOpenChecklist && (
-              <button
-                type="button"
-                onClick={onOpenChecklist}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-              >
-                <ListChecks className="size-3.5 text-slate-500" />
-                <span>Checklista</span>
-                {checklistProgress && checklistProgress.total > 0 && (
-                  <span className="px-1.5 py-0.2 rounded bg-slate-200 text-[10.5px] font-bold tabular-nums">
-                    {checklistProgress.done}/{checklistProgress.total}
-                  </span>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-              title="Zamknij (Esc)"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="p-5 space-y-5 max-h-[70vh] overflow-y-auto">
-          {/* Szybkie potwierdzenie zakończenia etapu */}
-          {stageStatus === "completed" ? (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="size-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                  <CheckCircle2 className="size-4.5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-emerald-950">
-                    Zakończenie etapu zostało potwierdzone
-                  </div>
-                  {completedAt && (
-                    <div className="text-[11px] text-emerald-700 tabular-nums">
-                      Potwierdzono: {formatPlDateTime(completedAt)}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={savingStatus}
-                onClick={() => void handleSelectStatus(null)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-50 transition cursor-pointer shrink-0"
-              >
-                <RotateCcw className="size-3.5" />
-                Cofnij zakończenie
-              </button>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-slate-600">
-                Po ukończeniu prac potwierdź zakończenie etapu — oznaczenie{" "}
-                <strong className="font-semibold text-slate-800">
-                  Zakończony
-                </strong>{" "}
-                pojawi się na etykiecie harmonogramu.
-              </div>
-              <button
-                type="button"
-                disabled={savingStatus}
-                onClick={() => void handleSelectStatus("completed")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer shadow-xs shrink-0"
-              >
-                <CheckCircle2 className="size-4" />
-                Potwierdź zakończenie etapu
-              </button>
-            </div>
-          )}
-
-          {/* Status etapu — widoczny dla klienta */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-800">
-                  Status etapu
-                </span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80 text-[10.5px] font-semibold">
-                  <Eye className="size-3" />
-                  Widoczny dla klienta
-                </span>
-              </div>
-              {stageStatus && (
-                <button
-                  type="button"
-                  disabled={savingStatus}
-                  onClick={() => void handleSelectStatus(null)}
-                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 transition cursor-pointer"
-                >
-                  Wyczyść status
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {SCHEDULE_STAGE_STATUSES.map((st) => {
-                const selected = stageStatus === st.key;
-                return (
-                  <button
-                    key={st.key}
-                    type="button"
-                    disabled={savingStatus}
-                    onClick={() => void handleSelectStatus(st.key)}
-                    style={
-                      selected
-                        ? {
-                            backgroundColor: st.color,
-                            borderColor: st.color,
-                            color: "#ffffff",
-                          }
-                        : undefined
-                    }
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
-                      selected
-                        ? "shadow-xs"
-                        : `${st.bgClass} ${st.textClass} ${st.borderClass} hover:brightness-95`
-                    }`}
+        {stage && (
+          <>
+            {/* Header */}
+            <div className="px-5 sm:px-8 pb-3.5 pt-1 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
+                    style={{ backgroundColor: stage.color }}
                   >
-                    {selected ? (
-                      <Check className="size-3.5 shrink-0" />
-                    ) : (
-                      <span
-                        className="size-2 rounded-full shrink-0"
-                        style={{ backgroundColor: st.color }}
-                      />
+                    {stage.label}
+                  </span>
+                  <h2 className="text-base font-bold text-slate-900 truncate">
+                    {orderTitle}
+                  </h2>
+                  <span className="text-xs text-slate-400 truncate">
+                    • {clientName}
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <Calendar className="size-3.5 text-slate-400" />
+                    {formatPlDate(startDate)} – {formatPlDate(endDate ?? startDate)}
+                    {spanDays !== null && (
+                      <span className="text-slate-400">({spanDays} dn.)</span>
                     )}
-                    <span>{st.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                  </span>
 
-          {/* Notatka wewnętrzna — niewidoczna dla klienta */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <StickyNote className="size-3.5 text-amber-600" />
-                <span className="text-xs font-bold text-slate-800">
-                  Notatka wewnętrzna
-                </span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 text-[10.5px] font-semibold">
-                  <Lock className="size-3" />
-                  Klient jej nie widzi
-                </span>
+                  {stage.clientAllowed ? (
+                    <button
+                      type="button"
+                      onClick={() => onToggleClientVisibility?.(!visibleToClient)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                        visibleToClient
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                          : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70"
+                      }`}
+                      title="Kliknij, aby przełączyć widoczność tego etapu pod linkiem klienta"
+                    >
+                      {visibleToClient ? (
+                        <>
+                          <Eye className="size-3" />
+                          Widoczny dla klienta
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="size-3" />
+                          Ukryty dla klienta
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                      <Lock className="size-3" />
+                      Etap wewnętrzny (niedostępny dla klienta)
+                    </span>
+                  )}
+                </div>
               </div>
-              <span className="text-[11px] text-slate-400">
-                Cmd/Ctrl + Enter aby zapisać
-              </span>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isCoreStageKey(stage.key) && onOpenChecklist && (
+                  <button
+                    type="button"
+                    onClick={onOpenChecklist}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    <ListChecks className="size-3.5 text-slate-500" />
+                    <span>Checklista</span>
+                    {checklistProgress && checklistProgress.total > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-slate-200 text-[10.5px] font-bold tabular-nums">
+                        {checklistProgress.done}/{checklistProgress.total}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  title="Zamknij (Esc)"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
             </div>
 
-            <textarea
-              rows={3}
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void handleSaveNote();
-                }
-              }}
-              placeholder="Wpisz notatkę wewnętrzną dla zespołu dotyczącą tego etapu (np. uwagi produkcyjne, braki materiałowe, ustalenia z ekipą)..."
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-500 focus:outline-none resize-y"
-            />
+            {/* Body — pełna szerokość, na desktopie 2 kolumny */}
+            <div className="px-5 sm:px-8 py-5 max-h-[72vh] overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Lewa kolumna: Potwierdzenie zakończenia + Status etapu dla klienta */}
+              <div className="space-y-4">
+                {stageStatus === "completed" ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="size-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                        <CheckCircle2 className="size-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-emerald-950">
+                          Zakończenie etapu zostało potwierdzone
+                        </div>
+                        {completedAt && (
+                          <div className="text-[11px] text-emerald-700 tabular-nums">
+                            Potwierdzono: {formatPlDateTime(completedAt)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingStatus}
+                      onClick={() => void handleSelectStatus(null)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-50 transition cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      Cofnij zakończenie
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600">
+                      Po ukończeniu prac potwierdź zakończenie etapu — oznaczenie{" "}
+                      <strong className="font-semibold text-slate-800">
+                        Zakończony
+                      </strong>{" "}
+                      pojawi się na etykiecie harmonogramu.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingStatus}
+                      onClick={() => void handleSelectStatus("completed")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer shadow-xs shrink-0"
+                    >
+                      <CheckCircle2 className="size-4" />
+                      Potwierdź zakończenie etapu
+                    </button>
+                  </div>
+                )}
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              >
-                Zamknij
-              </button>
-              <button
-                type="button"
-                disabled={savingNote || !isNoteDirty}
-                onClick={() => void handleSaveNote()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-45 transition cursor-pointer shadow-xs"
-              >
-                <Save className="size-3.5" />
-                {savingNote ? "Zapisywanie..." : "Zapisz notatkę"}
-              </button>
+                {/* Status etapu — widoczny dla klienta */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-800">
+                        Status etapu
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80 text-[10.5px] font-semibold">
+                        <Eye className="size-3" />
+                        Widoczny dla klienta
+                      </span>
+                    </div>
+                    {stageStatus && (
+                      <button
+                        type="button"
+                        disabled={savingStatus}
+                        onClick={() => void handleSelectStatus(null)}
+                        className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 transition cursor-pointer"
+                      >
+                        Wyczyść status
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {SCHEDULE_STAGE_STATUSES.map((st) => {
+                      const selected = stageStatus === st.key;
+                      return (
+                        <button
+                          key={st.key}
+                          type="button"
+                          disabled={savingStatus}
+                          onClick={() => void handleSelectStatus(st.key)}
+                          style={
+                            selected
+                              ? {
+                                  backgroundColor: st.color,
+                                  borderColor: st.color,
+                                  color: "#ffffff",
+                                }
+                              : undefined
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                            selected
+                              ? "shadow-xs"
+                              : `${st.bgClass} ${st.textClass} ${st.borderClass} hover:brightness-95`
+                          }`}
+                        >
+                          {selected ? (
+                            <Check className="size-3.5 shrink-0" />
+                          ) : (
+                            <span
+                              className="size-2 rounded-full shrink-0"
+                              style={{ backgroundColor: st.color }}
+                            />
+                          )}
+                          <span>{st.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Prawa kolumna: Notatka wewnętrzna — niewidoczna dla klienta */}
+              <div className="space-y-2 flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StickyNote className="size-3.5 text-amber-600" />
+                    <span className="text-xs font-bold text-slate-800">
+                      Notatka wewnętrzna
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 text-[10.5px] font-semibold">
+                      <Lock className="size-3" />
+                      Klient jej nie widzi
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Cmd/Ctrl + Enter aby zapisać
+                  </span>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSaveNote();
+                    }
+                  }}
+                  placeholder="Wpisz notatkę wewnętrzną dla zespołu dotyczącą tego etapu (np. uwagi produkcyjne, braki materiałowe, ustalenia z ekipą)..."
+                  className="w-full flex-1 rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-500 focus:outline-none resize-y"
+                />
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    Zamknij
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingNote || !isNoteDirty}
+                    onClick={() => void handleSaveNote()}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-45 transition cursor-pointer shadow-xs"
+                  >
+                    <Save className="size-3.5" />
+                    {savingNote ? "Zapisywanie..." : "Zapisz notatkę"}
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

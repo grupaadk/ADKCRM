@@ -369,6 +369,10 @@ export default function ScheduleGantt({
     orderId: Id<"orders">;
     stageKey: string;
   } | null>(null);
+  const [lastBottomModalTarget, setLastBottomModalTarget] = useState<{
+    orderId: Id<"orders">;
+    stageKey: string;
+  } | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [pendingDates, setPendingDates] = useState<
     Record<string, { start: number; end: number }>
@@ -843,10 +847,12 @@ export default function ScheduleGantt({
       if (wasClick) {
         setDragState(null);
         if (!tvMode) {
-          setBottomModalTarget({
+          const nextTarget = {
             orderId: curr.orderId,
             stageKey: curr.stageKey,
-          });
+          };
+          setBottomModalTarget(nextTarget);
+          setLastBottomModalTarget(nextTarget);
         }
         return;
       }
@@ -2616,10 +2622,12 @@ export default function ScheduleGantt({
               type="button"
               role="menuitem"
               onClick={() => {
-                setBottomModalTarget({
+                const nextTarget = {
                   orderId: contextMenu.order._id,
                   stageKey: contextMenu.stage.key,
-                });
+                };
+                setBottomModalTarget(nextTarget);
+                setLastBottomModalTarget(nextTarget);
                 setContextMenu(null);
               }}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
@@ -3110,60 +3118,76 @@ export default function ScheduleGantt({
         stageKey={selectedStageTarget?.stageKey ?? null}
       />
 
-      {/* Wysuwany od dołu modal szczegółów etapu (status dla klienta + notatka wewnętrzna) */}
-      {bottomModalTarget &&
-        (() => {
-          const modalOrder = orders?.find(
-            (o) => o._id === bottomModalTarget.orderId,
-          );
-          const modalStage = stageByKey[bottomModalTarget.stageKey];
-          if (!modalOrder || !modalStage) return null;
-          const modalDates = getOrderStageDates(modalOrder, modalStage.key);
-          const modalEntry = getOrderStageEntry(modalOrder, modalStage.key);
-          const modalVisible = isStageVisibleToClient(
-            modalStage,
-            modalEntry?.visibleToClient,
-          );
-          const modalIsCore = isCoreStageKey(modalStage.key);
-          const modalProgress = isCoreStageKey(modalStage.key)
+      {/* Wysuwany od dołu pełnoszerokościowy modal szczegółów etapu (zawsze zamontowany dla płynnej animacji) */}
+      {(() => {
+        const activeTarget = bottomModalTarget ?? lastBottomModalTarget;
+        const modalOrder = activeTarget
+          ? orders?.find((o) => o._id === activeTarget.orderId)
+          : undefined;
+        const modalStage = activeTarget
+          ? stageByKey[activeTarget.stageKey]
+          : undefined;
+        const isOpen = Boolean(bottomModalTarget && modalOrder && modalStage);
+        const modalDates =
+          modalOrder && modalStage
+            ? getOrderStageDates(modalOrder, modalStage.key)
+            : {};
+        const modalEntry =
+          modalOrder && modalStage
+            ? getOrderStageEntry(modalOrder, modalStage.key)
+            : undefined;
+        const modalVisible = modalStage
+          ? isStageVisibleToClient(modalStage, modalEntry?.visibleToClient)
+          : false;
+        const modalIsCore = modalStage ? isCoreStageKey(modalStage.key) : false;
+        const modalProgress =
+          modalOrder && modalStage && isCoreStageKey(modalStage.key)
             ? modalOrder.stageProgress?.[modalStage.key]
             : undefined;
-          return (
-            <StageDetailsBottomModal
-              orderId={modalOrder._id}
-              orderTitle={modalOrder.customText?.trim() || modalOrder.name}
-              clientName={modalOrder.clientName}
-              stage={modalStage}
-              startDate={modalDates.start}
-              endDate={modalDates.end}
-              visibleToClient={modalVisible}
-              stageStatus={modalEntry?.stageStatus}
-              completedAt={modalEntry?.completedAt}
-              internalNote={modalEntry?.internalNote}
-              checklistProgress={modalProgress}
-              onToggleClientVisibility={(nextVisible) =>
-                void handleToggleStageClientVisibility(
-                  modalOrder,
-                  modalStage,
-                  nextVisible,
-                )
-              }
-              onOpenChecklist={
-                modalIsCore
-                  ? () => {
-                      setBottomModalTarget(null);
-                      setSelectedStageTarget({
-                        order: modalOrder,
-                        stageKey: modalStage.key as CoreStageKey,
-                      });
-                      setIsDrawerOpen(true);
-                    }
-                  : undefined
-              }
-              onClose={() => setBottomModalTarget(null)}
-            />
-          );
-        })()}
+        return (
+          <StageDetailsBottomModal
+            open={isOpen}
+            orderId={modalOrder?._id ?? null}
+            orderTitle={
+              modalOrder
+                ? modalOrder.customText?.trim() || modalOrder.name
+                : ""
+            }
+            clientName={modalOrder?.clientName ?? ""}
+            stage={modalStage ?? null}
+            startDate={modalDates.start}
+            endDate={modalDates.end}
+            visibleToClient={modalVisible}
+            stageStatus={modalEntry?.stageStatus}
+            completedAt={modalEntry?.completedAt}
+            internalNote={modalEntry?.internalNote}
+            checklistProgress={modalProgress}
+            onToggleClientVisibility={
+              modalOrder && modalStage
+                ? (nextVisible) =>
+                    void handleToggleStageClientVisibility(
+                      modalOrder,
+                      modalStage,
+                      nextVisible,
+                    )
+                : undefined
+            }
+            onOpenChecklist={
+              modalOrder && modalStage && modalIsCore
+                ? () => {
+                    setBottomModalTarget(null);
+                    setSelectedStageTarget({
+                      order: modalOrder,
+                      stageKey: modalStage.key as CoreStageKey,
+                    });
+                    setIsDrawerOpen(true);
+                  }
+                : undefined
+            }
+            onClose={() => setBottomModalTarget(null)}
+          />
+        );
+      })()}
 
       {/* Modal zarządzania etapami harmonogramu */}
       {showStagesModal && (
