@@ -264,7 +264,40 @@ export default function StageDetailsBottomModal({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {stageStatus === "completed" ? (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 pl-2.5 pr-1 py-1 text-xs">
+                    <CheckCircle2 className="size-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-bold text-emerald-800">Zakończony</span>
+                    {completedAt && (
+                      <span className="hidden sm:inline text-[11px] text-emerald-600 tabular-nums">
+                        ({formatPlDateTime(completedAt)})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingStatus}
+                      onClick={() => void handleSelectStatus(null)}
+                      title="Cofnij zakończenie etapu"
+                      className="ml-1 inline-flex items-center gap-1 rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100/70 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <RotateCcw className="size-3" />
+                      Cofnij
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingStatus}
+                    onClick={() => void handleSelectStatus("completed")}
+                    title="Potwierdź zakończenie etapu — oznaczenie Zakończony pojawi się na harmonogramie"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer shadow-2xs"
+                  >
+                    <CheckCircle2 className="size-3.5" />
+                    Zakończ etap
+                  </button>
+                )}
+
                 {isCoreStageKey(stage.key) && onOpenChecklist && (
                   <button
                     type="button"
@@ -292,57 +325,9 @@ export default function StageDetailsBottomModal({
             </div>
 
             {/* Body — pełna szerokość, na desktopie 2 kolumny */}
-            <div className="px-5 sm:px-8 py-5 max-h-[72vh] overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Lewa kolumna: Potwierdzenie zakończenia + Status etapu dla klienta */}
-              <div className="space-y-4">
-                {stageStatus === "completed" ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="size-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                        <CheckCircle2 className="size-4.5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-emerald-950">
-                          Zakończenie etapu zostało potwierdzone
-                        </div>
-                        {completedAt && (
-                          <div className="text-[11px] text-emerald-700 tabular-nums">
-                            Potwierdzono: {formatPlDateTime(completedAt)}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={savingStatus}
-                      onClick={() => void handleSelectStatus(null)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-50 transition cursor-pointer shrink-0"
-                    >
-                      <RotateCcw className="size-3.5" />
-                      Cofnij zakończenie
-                    </button>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-xs text-slate-600">
-                      Po ukończeniu prac potwierdź zakończenie etapu — oznaczenie{" "}
-                      <strong className="font-semibold text-slate-800">
-                        Zakończony
-                      </strong>{" "}
-                      pojawi się na etykiecie harmonogramu.
-                    </div>
-                    <button
-                      type="button"
-                      disabled={savingStatus}
-                      onClick={() => void handleSelectStatus("completed")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer shadow-xs shrink-0"
-                    >
-                      <CheckCircle2 className="size-4" />
-                      Potwierdź zakończenie etapu
-                    </button>
-                  </div>
-                )}
-
+            <div className="px-5 sm:px-8 py-4 max-h-[68vh] overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Lewa kolumna: Status etapu dla klienta */}
+              <div className="space-y-2.5">
                 {/* Status etapu — widoczny dla klienta */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
