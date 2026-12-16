@@ -1,16 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, LogOut, MapPin } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  MapPin,
+  MoveHorizontal,
+  X,
+} from "lucide-react";
 
 const MS_PER_DAY = 86_400_000;
-const LEFT_COL_WIDTH = 240;
 
 type ZoomLevel = "day" | "week" | "month";
 
 const ZOOM_DAY_WIDTH: Record<ZoomLevel, number> = {
-  day: 44,
-  week: 26,
+  day: 46,
+  week: 28,
   month: 16,
 };
 
@@ -28,6 +35,16 @@ export interface SharedClientOrder {
   completionEndDate?: number;
   installationPhaseStartDate?: number;
   installationPhaseEndDate?: number;
+}
+
+interface SelectedBarInfo {
+  orderName: string;
+  city?: string;
+  stageLabel: string;
+  stageKey: "kitting" | "installation";
+  start: number;
+  end: number;
+  spanDays: number;
 }
 
 function normalizeDayStart(ts: number): number {
@@ -67,7 +84,16 @@ export default function ClientScheduleView({
   onLogout,
 }: ClientScheduleViewProps) {
   const [zoom, setZoom] = useState<ZoomLevel>("week");
+  const [isPanning, setIsPanning] = useState(false);
+  const [selectedBar, setSelectedBar] = useState<SelectedBarInfo | null>(null);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const panStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startScrollLeft: 0, moved: false });
 
   const [todayTs] = useState<number>(() => normalizeDayStart(Date.now()));
   const dayWidth = ZOOM_DAY_WIDTH[zoom];
@@ -142,33 +168,94 @@ export default function ClientScheduleView({
     return groups;
   }, [days]);
 
-  const scrollToToday = () => {
+  const scrollToToday = useCallback(() => {
     if (!scrollRef.current) return;
-    const targetX = Math.max(0, todayOffsetDays * dayWidth - 160);
+    const targetX = Math.max(0, todayOffsetDays * dayWidth - 140);
     scrollRef.current.scrollTo({ left: targetX, behavior: "smooth" });
-  };
+  }, [todayOffsetDays, dayWidth]);
 
+  const scrollByStep = useCallback(
+    (direction: -1 | 1) => {
+      if (!scrollRef.current) return;
+      const stepDays = zoom === "day" ? 7 : zoom === "week" ? 14 : 30;
+      scrollRef.current.scrollBy({
+        left: direction * stepDays * dayWidth,
+        behavior: "smooth",
+      });
+    },
+    [zoom, dayWidth],
+  );
+
+  // Centruj na dzisiejszym dniu po załadowaniu lub zmianie zoomu
   useEffect(() => {
     if (!scrollRef.current) return;
-    const targetX = Math.max(0, todayOffsetDays * dayWidth - 160);
+    const targetX = Math.max(0, todayOffsetDays * dayWidth - 140);
     scrollRef.current.scrollLeft = targetX;
   }, [todayOffsetDays, dayWidth]);
 
+  // Obsługa kółka myszy -> płynne przewijanie horyzontalne na osi czasu
+  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    // Jeśli użytkownik już przewija poziomo (np. gładzik), zostaw natywne zachowanie
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+
+    const canScrollVertically = el.scrollHeight > el.clientHeight + 2;
+    if (e.shiftKey || !canScrollVertically) {
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    }
+  }, []);
+
+  // Obsługa przeciągania (drag-to-pan) po osi czasu
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !scrollRef.current) return;
+    // Ignoruj kliknięcia w przyciski / paski
+    const target = e.target as HTMLElement;
+    if (target.closest("button")) return;
+
+    panStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: scrollRef.current.scrollLeft,
+      moved: false,
+    };
+    setIsPanning(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }, []);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panStateRef.current.active || !scrollRef.current) return;
+    const dx = e.clientX - panStateRef.current.startX;
+    if (Math.abs(dx) > 4) {
+      panStateRef.current.moved = true;
+    }
+    scrollRef.current.scrollLeft = panStateRef.current.startScrollLeft - dx;
+  }, []);
+
+  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panStateRef.current.active) return;
+    panStateRef.current.active = false;
+    setIsPanning(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  }, []);
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="h-[100dvh] bg-slate-50 flex flex-col overflow-hidden">
       {/* Top Bar */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-30 shadow-2xs">
         <div className="flex items-center gap-3 min-w-0">
           <div className="size-9 rounded-xl bg-[#4dbdc6] text-white font-bold flex items-center justify-center shadow-xs shrink-0">
             <Calendar className="size-5" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#3caeb7]">
-                Grupa ADK • Harmonogram realizacji
-              </span>
-            </div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-[#3caeb7]">
+              Grupa ADK • Harmonogram realizacji
+            </span>
+            <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
               {clientName}
             </h1>
           </div>
@@ -176,7 +263,7 @@ export default function ClientScheduleView({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Legenda */}
-          <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-600">
+          <div className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600">
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-sm bg-sky-600" />
               Kompletacja
@@ -200,7 +287,7 @@ export default function ClientScheduleView({
                 key={opt.id}
                 type="button"
                 onClick={() => setZoom(opt.id)}
-                className={`px-2.5 py-1 rounded-md transition ${
+                className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                   zoom === opt.id
                     ? "bg-white text-slate-900 shadow-2xs"
                     : "text-slate-500 hover:text-slate-800"
@@ -211,18 +298,37 @@ export default function ClientScheduleView({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={scrollToToday}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-          >
-            Dziś
-          </button>
+          {/* Nawigacja horyzontalna < Dziś > */}
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => scrollByStep(-1)}
+              className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
+              title="Przewiń w lewo"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={scrollToToday}
+              className="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            >
+              Dziś
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollByStep(1)}
+              className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
+              title="Przewiń w prawo"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
           >
             <LogOut className="size-3.5" />
             Wyloguj
@@ -231,7 +337,7 @@ export default function ClientScheduleView({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 flex flex-col min-h-0">
+      <main className="flex-1 p-3 sm:p-5 flex flex-col min-h-0 overflow-hidden">
         {orders.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-2xs max-w-lg mx-auto my-auto">
             <Calendar className="size-10 text-slate-300 mx-auto mb-3" />
@@ -243,14 +349,44 @@ export default function ClientScheduleView({
             </p>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col flex-1 min-h-[380px]">
-            <div ref={scrollRef} className="overflow-x-auto flex-1">
-              <div style={{ width: LEFT_COL_WIDTH + timelineWidth }} className="min-w-full">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col flex-1 min-h-0">
+            {/* Subtelny pasek podpowiedzi nawigacji */}
+            <div className="px-4 py-1.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500 shrink-0">
+              <span className="inline-flex items-center gap-1.5">
+                <MoveHorizontal className="size-3.5 text-[#4dbdc6]" />
+                Chwyć i przeciągnij oś czasu, użyj kółka myszy lub przycisków{" "}
+                <strong className="text-slate-700">&lt; Dziś &gt;</strong>
+              </span>
+              <span className="hidden sm:inline text-slate-400">
+                Kliknij pasek etapu, aby zobaczyć dokładne daty
+              </span>
+            </div>
+
+            {/* Scrollable Gantt Container */}
+            <div
+              ref={scrollRef}
+              onWheel={handleWheel}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className={`flex-1 overflow-auto min-h-0 select-none ${
+                isPanning ? "cursor-grabbing" : "cursor-grab"
+              }`}
+              style={{
+                scrollbarWidth: "auto",
+                scrollbarColor: "#94a3b8 #f1f5f9",
+              }}
+            >
+              <div
+                style={{ width: `calc(var(--left-col, 240px) + ${timelineWidth}px)` }}
+                className="min-w-full [--left-col:185px] sm:[--left-col:240px]"
+              >
                 {/* Timeline Header */}
                 <div className="flex border-b border-slate-200 bg-slate-50 sticky top-0 z-20">
                   <div
-                    style={{ width: LEFT_COL_WIDTH }}
-                    className="sticky left-0 z-30 shrink-0 bg-slate-50 border-r border-slate-200 px-4 py-3 flex items-center text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                    style={{ width: "var(--left-col)" }}
+                    className="sticky left-0 z-30 shrink-0 bg-slate-50 border-r border-slate-200 px-3 sm:px-4 py-3 flex items-center text-[11px] font-bold uppercase tracking-wider text-slate-500 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]"
                   >
                     Zlecenie ({orders.length})
                   </div>
@@ -262,7 +398,7 @@ export default function ClientScheduleView({
                         <div
                           key={m.key}
                           style={{ width: m.span * dayWidth }}
-                          className="px-2 py-1 text-[11px] font-bold capitalize text-slate-700 border-r border-slate-200/80 truncate"
+                          className="px-2.5 py-1.5 text-[11px] font-bold capitalize text-slate-700 border-r border-slate-200/80 truncate"
                         >
                           {m.label}
                         </div>
@@ -274,7 +410,7 @@ export default function ClientScheduleView({
                         <div
                           key={d.ts}
                           style={{ width: dayWidth }}
-                          className={`py-1 text-center border-r border-slate-100 select-none ${
+                          className={`py-1 text-center border-r border-slate-100 ${
                             d.isToday
                               ? "bg-teal-50 text-[#2b8f98] font-bold"
                               : d.isWeekend
@@ -311,8 +447,10 @@ export default function ClientScheduleView({
                       ? normalizeDayStart(order.installationPhaseEndDate)
                       : instStart;
 
+                    const orderTitle = order.customText?.trim() || order.name;
+
                     const bars: Array<{
-                      key: string;
+                      key: "kitting" | "installation";
                       label: string;
                       start: number;
                       end: number;
@@ -329,9 +467,9 @@ export default function ClientScheduleView({
                         start: kittingStart,
                         end: Math.max(kittingStart, kittingEnd),
                         bg: "rgba(2, 132, 199, 0.16)",
-                        border: "rgba(2, 132, 199, 0.5)",
+                        border: "rgba(2, 132, 199, 0.55)",
                         text: "#0369a1",
-                        top: instStart ? 6 : 16,
+                        top: instStart ? 7 : 18,
                       });
                     }
 
@@ -342,24 +480,27 @@ export default function ClientScheduleView({
                         start: instStart,
                         end: Math.max(instStart, instEnd),
                         bg: "rgba(5, 150, 105, 0.16)",
-                        border: "rgba(5, 150, 105, 0.5)",
+                        border: "rgba(5, 150, 105, 0.55)",
                         text: "#047857",
-                        top: kittingStart ? 32 : 16,
+                        top: kittingStart ? 35 : 18,
                       });
                     }
 
                     return (
-                      <div key={order._id} className="flex min-h-[60px] bg-white hover:bg-slate-50/40">
+                      <div
+                        key={order._id}
+                        className="flex min-h-[64px] bg-white hover:bg-slate-50/40"
+                      >
                         {/* Left sticky order info */}
                         <div
-                          style={{ width: LEFT_COL_WIDTH }}
-                          className="sticky left-0 z-10 shrink-0 bg-white border-r border-slate-200 px-4 py-2.5 flex flex-col justify-center shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]"
+                          style={{ width: "var(--left-col)" }}
+                          className="sticky left-0 z-10 shrink-0 bg-white border-r border-slate-200 px-3 sm:px-4 py-2.5 flex flex-col justify-center shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]"
                         >
                           <div
                             className="text-xs font-bold text-slate-900 truncate"
-                            title={order.customText?.trim() || order.name}
+                            title={orderTitle}
                           >
-                            {order.customText?.trim() || order.name}
+                            {orderTitle}
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
                             {order.investmentCity && (
@@ -377,7 +518,7 @@ export default function ClientScheduleView({
 
                         {/* Timeline cells & bars */}
                         <div
-                          style={{ width: timelineWidth, height: 60 }}
+                          style={{ width: timelineWidth, height: 64 }}
                           className="relative flex"
                         >
                           {/* Background day grid */}
@@ -395,7 +536,7 @@ export default function ClientScheduleView({
                           {todayOffsetDays >= 0 && todayOffsetDays < totalDays && (
                             <div
                               style={{ left: todayOffsetDays * dayWidth + dayWidth / 2 }}
-                              className="absolute top-0 bottom-0 w-0.5 bg-[#4dbdc6]/70 pointer-events-none z-10"
+                              className="absolute top-0 bottom-0 w-0.5 bg-[#4dbdc6]/80 pointer-events-none z-10"
                             />
                           )}
 
@@ -404,29 +545,42 @@ export default function ClientScheduleView({
                             const leftDays = diffDays(windowStartTs, bar.start);
                             const spanDays = Math.max(1, diffDays(bar.start, bar.end) + 1);
                             const leftPx = leftDays * dayWidth + 2;
-                            const widthPx = Math.max(24, spanDays * dayWidth - 4);
+                            const widthPx = Math.max(26, spanDays * dayWidth - 4);
                             return (
-                              <div
+                              <button
                                 key={bar.key}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedBar({
+                                    orderName: orderTitle,
+                                    city: order.investmentCity,
+                                    stageLabel: bar.label,
+                                    stageKey: bar.key,
+                                    start: bar.start,
+                                    end: bar.end,
+                                    spanDays,
+                                  });
+                                }}
                                 style={{
                                   left: leftPx,
                                   width: widthPx,
                                   top: bar.top,
-                                  height: 22,
+                                  height: 24,
                                   backgroundColor: bar.bg,
                                   borderColor: bar.border,
                                   color: bar.text,
                                 }}
                                 title={`${bar.label}: ${formatPlDate(bar.start)} – ${formatPlDate(bar.end)} (${spanDays} dn.)`}
-                                className="absolute rounded-md border px-2 flex items-center gap-1.5 text-[11px] font-bold truncate z-10"
+                                className="absolute rounded-md border px-2 flex items-center gap-1.5 text-[11px] font-bold truncate z-10 cursor-pointer hover:brightness-95 transition text-left"
                               >
                                 <span className="truncate">{bar.label}</span>
-                                {widthPx > 120 && (
-                                  <span className="text-[10px] font-medium opacity-80 truncate">
+                                {widthPx > 130 && (
+                                  <span className="text-[10px] font-medium opacity-85 truncate">
                                     {formatPlDate(bar.start)} – {formatPlDate(bar.end)}
                                   </span>
                                 )}
-                              </div>
+                              </button>
                             );
                           })}
                         </div>
@@ -436,6 +590,44 @@ export default function ClientScheduleView({
                 </div>
               </div>
             </div>
+
+            {/* Bottom bar showing clicked stage details */}
+            {selectedBar && (
+              <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                      selectedBar.stageKey === "kitting"
+                        ? "bg-sky-500/20 text-sky-200"
+                        : "bg-emerald-500/20 text-emerald-200"
+                    }`}
+                  >
+                    <span
+                      className={`size-2 rounded-full ${
+                        selectedBar.stageKey === "kitting" ? "bg-sky-400" : "bg-emerald-400"
+                      }`}
+                    />
+                    {selectedBar.stageLabel}
+                  </span>
+                  <strong className="font-semibold">{selectedBar.orderName}</strong>
+                  {selectedBar.city && (
+                    <span className="text-slate-400">{selectedBar.city}</span>
+                  )}
+                  <span className="text-slate-300 tabular-nums">
+                    {formatPlDate(selectedBar.start)} – {formatPlDate(selectedBar.end)}{" "}
+                    <span className="text-slate-400">({selectedBar.spanDays} dn.)</span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBar(null)}
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  title="Zamknij"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>
