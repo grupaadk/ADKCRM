@@ -1,67 +1,62 @@
-export type ScheduleStageStatus =
-  | "planned"
-  | "in_progress"
-  | "completed"
-  | "delayed"
-  | "on_hold";
+export type ScheduleStageStatus = string;
 
-export interface ScheduleStageStatusMeta {
-  key: ScheduleStageStatus;
+export interface ScheduleStageStatusDef {
+  key: string;
   label: string;
   color: string;
-  bgClass: string;
-  textClass: string;
-  borderClass: string;
+  sortOrder?: number;
 }
 
-export const SCHEDULE_STAGE_STATUSES: readonly ScheduleStageStatusMeta[] = [
-  {
-    key: "planned",
-    label: "Zaplanowany",
-    color: "#64748b",
-    bgClass: "bg-slate-100",
-    textClass: "text-slate-700",
-    borderClass: "border-slate-300",
-  },
-  {
-    key: "in_progress",
-    label: "W trakcie",
-    color: "#0284c7",
-    bgClass: "bg-sky-50",
-    textClass: "text-sky-700",
-    borderClass: "border-sky-300",
-  },
-  {
-    key: "completed",
-    label: "Zakończony",
-    color: "#059669",
-    bgClass: "bg-emerald-50",
-    textClass: "text-emerald-700",
-    borderClass: "border-emerald-300",
-  },
-  {
-    key: "delayed",
-    label: "Opóźniony",
-    color: "#e11d48",
-    bgClass: "bg-rose-50",
-    textClass: "text-rose-700",
-    borderClass: "border-rose-300",
-  },
-  {
-    key: "on_hold",
-    label: "Wstrzymany",
-    color: "#d97706",
-    bgClass: "bg-amber-50",
-    textClass: "text-amber-800",
-    borderClass: "border-amber-300",
-  },
+export interface ScheduleStageStatusMeta {
+  key: string;
+  label: string;
+  color: string;
+  bgClass?: string;
+  textClass?: string;
+  borderClass?: string;
+}
+
+export const COMPLETED_STAGE_STATUS_META: ScheduleStageStatusMeta = {
+  key: "completed",
+  label: "Zakończony",
+  color: "#059669",
+  bgClass: "bg-emerald-50",
+  textClass: "text-emerald-700",
+  borderClass: "border-emerald-300",
+};
+
+export const SCHEDULE_STAGE_STATUS_COLOR_PRESETS: readonly string[] = [
+  "#64748b",
+  "#0284c7",
+  "#059669",
+  "#e11d48",
+  "#d97706",
+  "#7c3aed",
+  "#0d9488",
+  "#ea580c",
 ];
 
+/**
+ * Zwraca metadane statusu etapu na podstawie globalnej listy zdefiniowanej przez użytkowników
+ * (oraz wbudowanego statusu "completed" z przycisku "Potwierdź zakończenie etapu").
+ */
 export function getStageStatusMeta(
   status?: string | null,
+  customStatuses?: ReadonlyArray<ScheduleStageStatusDef>,
 ): ScheduleStageStatusMeta | null {
   if (!status) return null;
-  return SCHEDULE_STAGE_STATUSES.find((s) => s.key === status) ?? null;
+  const custom = customStatuses?.find((s) => s.key === status);
+  if (custom) {
+    return {
+      key: custom.key,
+      label: custom.label,
+      color: custom.color,
+    };
+  }
+  if (status === "completed") {
+    return COMPLETED_STAGE_STATUS_META;
+  }
+  return null;
 }
 
 export interface ScheduleStageDef {

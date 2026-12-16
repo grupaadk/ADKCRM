@@ -130,6 +130,7 @@ export default function PublicClientSchedulePage({
         clientName={sharedSchedule.clientName}
         orders={sharedSchedule.orders}
         visibleLegend={sharedSchedule.visibleLegend}
+        stageStatuses={sharedSchedule.stageStatuses}
         onLogout={handleLogout}
       />
     );

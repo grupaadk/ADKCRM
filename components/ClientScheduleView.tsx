@@ -15,6 +15,7 @@ import {
   getStageStatusMeta,
   hexToRgba,
   type ScheduleStageStatus,
+  type ScheduleStageStatusDef,
 } from "@/lib/scheduleStages";
 
 const MS_PER_DAY = 86_400_000;
@@ -102,13 +103,14 @@ type ClientScheduleViewProps = Readonly<{
   clientName: string;
   orders: SharedClientOrder[];
   visibleLegend?: SharedClientLegendItem[];
+  stageStatuses?: ScheduleStageStatusDef[];
   onLogout: () => void;
 }>;
 
 export default function ClientScheduleView({
   clientName,
   orders,
-  visibleLegend,
+  stageStatuses,
   onLogout,
 }: ClientScheduleViewProps) {
   const [zoom, setZoom] = useState<ZoomLevel>("week");
@@ -306,33 +308,6 @@ export default function ClientScheduleView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Legenda — wyłącznie etapy widoczne dla klienta */}
-          {(() => {
-            const legendItems: SharedClientLegendItem[] =
-              visibleLegend && visibleLegend.length > 0
-                ? visibleLegend
-                : [
-                    { key: "kitting", label: "Kompletacja", color: "#0284c7" },
-                    { key: "installation", label: "Montaż", color: "#059669" },
-                  ];
-            return (
-              <div className="flex flex-wrap items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600">
-                {legendItems.map((item) => (
-                  <span
-                    key={item.key}
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <span
-                      className="size-2.5 rounded-sm shrink-0"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    {item.label}
-                  </span>
-                ))}
-              </div>
-            );
-          })()}
-
           {/* Zoom */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
             {(
@@ -607,7 +582,10 @@ export default function ClientScheduleView({
                             const spanDays = Math.max(1, diffDays(bar.start, bar.end) + 1);
                             const leftPx = leftDays * dayWidth + 2;
                             const widthPx = Math.max(26, spanDays * dayWidth - 4);
-                            const statusMeta = getStageStatusMeta(bar.stageStatus);
+                            const statusMeta = getStageStatusMeta(
+                              bar.stageStatus,
+                              stageStatuses,
+                            );
                             return (
                               <button
                                 key={bar.key}
@@ -686,7 +664,7 @@ export default function ClientScheduleView({
               const isOpen = Boolean(selectedBar);
               const displayBar = selectedBar ?? lastSelectedBar;
               const statusMeta = displayBar
-                ? getStageStatusMeta(displayBar.stageStatus)
+                ? getStageStatusMeta(displayBar.stageStatus, stageStatuses)
                 : null;
               return (
                 <div
@@ -773,7 +751,12 @@ export default function ClientScheduleView({
                             <div className="mt-1 flex flex-wrap items-center gap-2">
                               {statusMeta ? (
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold border ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                                  style={{
+                                    backgroundColor: hexToRgba(statusMeta.color, 0.12),
+                                    borderColor: hexToRgba(statusMeta.color, 0.4),
+                                    color: statusMeta.color,
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold border"
                                 >
                                   {displayBar.stageStatus === "completed" ? (
                                     <CheckCircle2 className="size-3.5 shrink-0" />

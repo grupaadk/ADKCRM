@@ -1263,6 +1263,18 @@ export default defineSchema({
     .index("by_key", ["key"])
     .index("by_sort_order", ["sortOrder"]),
 
+  // Globalne statusy etapów harmonogramu (definiowane przez użytkownika, puste na start)
+  scheduleStageStatuses: defineTable({
+    key: v.string(),
+    label: v.string(),
+    color: v.string(),
+    sortOrder: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_sort_order", ["sortOrder"]),
+
   // Wystąpienia etapów niestandardowych oraz nadpisania widoczności, statusu i notatki per zlecenie
   orderScheduleStages: defineTable({
     orderId: v.id("orders"),
@@ -1270,15 +1282,7 @@ export default defineSchema({
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
     visibleToClient: v.optional(v.boolean()),
-    stageStatus: v.optional(
-      v.union(
-        v.literal("planned"),
-        v.literal("in_progress"),
-        v.literal("completed"),
-        v.literal("delayed"),
-        v.literal("on_hold"),
-      ),
-    ),
+    stageStatus: v.optional(v.string()),
     internalNote: v.optional(v.string()),
     completedAt: v.optional(v.number()),
     completedBy: v.optional(v.string()),

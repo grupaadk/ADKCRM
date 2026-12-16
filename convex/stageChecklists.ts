@@ -511,19 +511,109 @@ export const removeOrderScheduleStage = mutation({
   },
 });
 
-const scheduleStageStatusValidator = v.union(
-  v.literal("planned"),
-  v.literal("in_progress"),
-  v.literal("completed"),
-  v.literal("delayed"),
-  v.literal("on_hold"),
-);
+function slugifyStageStatusKey(label: string): string {
+  const base = label
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ł/g, "l")
+    .replace(/Ł/g, "l")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return base.slice(0, 32) || "status";
+}
+
+/**
+ * Zwraca globalną listę statusów etapów (pusta na start — użytkownik dodaje własne).
+ */
+export const listScheduleStageStatuses = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireUser(ctx);
+    return await ctx.db
+      .query("scheduleStageStatuses")
+      .withIndex("by_sort_order")
+      .take(100);
+  },
+});
+
+/**
+ * Dodaje nowy globalny status etapu harmonogramu (widoczny dla wszystkich zleceń i klientów).
+ */
+export const createScheduleStageStatus = mutation({
+  args: {
+    label: v.string(),
+    color: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+
+    const label = args.label.trim();
+    if (label.length < 1 || label.length > 48) {
+      throw new ConvexError("Nazwa statusu musi mieć od 1 do 48 znaków.");
+    }
+    const color = /^#[0-9a-fA-F]{6}$/.test(args.color.trim())
+      ? args.color.trim()
+      : "#0284c7";
+
+    const existing = await ctx.db
+      .query("scheduleStageStatuses")
+      .withIndex("by_sort_order")
+      .take(100);
+
+    const existingKeys = new Set(existing.map((s) => s.key));
+    existingKeys.add("completed");
+
+    const baseKey = slugifyStageStatusKey(label);
+    let key = baseKey;
+    let suffix = 2;
+    while (existingKeys.has(key)) {
+      key = `${baseKey}_${suffix}`;
+      suffix += 1;
+    }
+
+    const sortOrder =
+      existing.length > 0
+        ? Math.max(...existing.map((s) => s.sortOrder)) + 1
+        : 0;
+    const now = Date.now();
+
+    const id = await ctx.db.insert("scheduleStageStatuses", {
+      key,
+      label,
+      color,
+      sortOrder,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    return { _id: id, key, label, color, sortOrder };
+  },
+});
+
+/**
+ * Usuwa globalny status etapu harmonogramu.
+ */
+export const deleteScheduleStageStatus = mutation({
+  args: {
+    id: v.id("scheduleStageStatuses"),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const existing = await ctx.db.get(args.id);
+    if (!existing) {
+      throw new ConvexError("Nie znaleziono statusu etapu.");
+    }
+    await ctx.db.delete(args.id);
+    return { deleted: true, key: existing.key };
+  },
+});
 
 export const updateOrderScheduleStageDetails = mutation({
   args: {
     orderId: v.id("orders"),
     stageKey: v.string(),
-    stageStatus: v.optional(v.union(scheduleStageStatusValidator, v.null())),
+    stageStatus: v.optional(v.union(v.string(), v.null())),
     internalNote: v.optional(v.union(v.string(), v.null())),
   },
   handler: async (ctx, args) => {

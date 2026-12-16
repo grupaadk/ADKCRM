@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import toast from "react-hot-toast";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
-  SCHEDULE_STAGE_STATUSES,
+  SCHEDULE_STAGE_STATUS_COLOR_PRESETS,
+  getStageStatusMeta,
+  hexToRgba,
   isCoreStageKey,
   type ScheduleStageDef,
   type ScheduleStageStatus,
@@ -19,6 +21,7 @@ import {
   EyeOff,
   ListChecks,
   Lock,
+  Plus,
   RotateCcw,
   Save,
   StickyNote,
@@ -83,10 +86,24 @@ export default function StageDetailsBottomModal({
   const updateDetails = useMutation(
     api.stageChecklists.updateOrderScheduleStageDetails,
   );
+  const globalStatuses =
+    useQuery(api.stageChecklists.listScheduleStageStatuses, open ? {} : "skip") ?? [];
+  const createGlobalStatus = useMutation(
+    api.stageChecklists.createScheduleStageStatus,
+  );
+  const deleteGlobalStatus = useMutation(
+    api.stageChecklists.deleteScheduleStageStatus,
+  );
 
   const [noteInput, setNoteInput] = useState(internalNote ?? "");
   const [savingNote, setSavingNote] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [addingStatus, setAddingStatus] = useState(false);
+  const [newStatusLabel, setNewStatusLabel] = useState("");
+  const [newStatusColor, setNewStatusColor] = useState<string>(
+    SCHEDULE_STAGE_STATUS_COLOR_PRESETS[1],
+  );
+  const [creatingStatus, setCreatingStatus] = useState(false);
 
   const stageKey = stage?.key ?? "";
 
@@ -123,7 +140,7 @@ export default function StageDetailsBottomModal({
         stageKey: stage.key,
         stageStatus: next,
       });
-      const label = SCHEDULE_STAGE_STATUSES.find((s) => s.key === next)?.label;
+      const label = getStageStatusMeta(next, globalStatuses)?.label;
       toast.success(
         label
           ? `Ustawiono status etapu: ${label}`
@@ -351,42 +368,210 @@ export default function StageDetailsBottomModal({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {SCHEDULE_STAGE_STATUSES.map((st) => {
+                    {globalStatuses.map((st) => {
                       const selected = stageStatus === st.key;
                       return (
-                        <button
-                          key={st.key}
-                          type="button"
-                          disabled={savingStatus}
-                          onClick={() => void handleSelectStatus(st.key)}
-                          style={
-                            selected
-                              ? {
-                                  backgroundColor: st.color,
-                                  borderColor: st.color,
-                                  color: "#ffffff",
-                                }
-                              : undefined
-                          }
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
-                            selected
-                              ? "shadow-xs"
-                              : `${st.bgClass} ${st.textClass} ${st.borderClass} hover:brightness-95`
-                          }`}
+                        <div
+                          key={st._id}
+                          className="group/pill relative inline-flex items-center"
                         >
-                          {selected ? (
-                            <Check className="size-3.5 shrink-0" />
-                          ) : (
-                            <span
-                              className="size-2 rounded-full shrink-0"
-                              style={{ backgroundColor: st.color }}
-                            />
-                          )}
-                          <span>{st.label}</span>
-                        </button>
+                          <button
+                            type="button"
+                            disabled={savingStatus}
+                            onClick={() =>
+                              void handleSelectStatus(selected ? null : st.key)
+                            }
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: st.color,
+                                    borderColor: st.color,
+                                    color: "#ffffff",
+                                  }
+                                : {
+                                    backgroundColor: hexToRgba(st.color, 0.1),
+                                    borderColor: hexToRgba(st.color, 0.35),
+                                    color: st.color,
+                                  }
+                            }
+                            className={`inline-flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-60 hover:brightness-95 ${
+                              selected ? "shadow-xs" : ""
+                            }`}
+                          >
+                            {selected ? (
+                              <Check className="size-3.5 shrink-0" />
+                            ) : (
+                              <span
+                                className="size-2 rounded-full shrink-0"
+                                style={{ backgroundColor: st.color }}
+                              />
+                            )}
+                            <span>{st.label}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              if (
+                                !confirm(
+                                  `Usunąć globalny status „${st.label}”?`,
+                                )
+                              ) {
+                                return;
+                              }
+                              try {
+                                if (stageStatus === st.key) {
+                                  await handleSelectStatus(null);
+                                }
+                                await deleteGlobalStatus({ id: st._id });
+                                toast.success("Usunięto globalny status.");
+                              } catch (err: unknown) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Nie udało się usunąć statusu.",
+                                );
+                              }
+                            }}
+                            title={`Usuń globalny status „${st.label}”`}
+                            className="ml-0.5 p-0.5 rounded-full text-slate-300 hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover/pill:opacity-100 focus:opacity-100 transition cursor-pointer"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
                       );
                     })}
+
+                    {!addingStatus && (
+                      <button
+                        type="button"
+                        onClick={() => setAddingStatus(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-dashed border-slate-300 bg-white text-xs font-semibold text-slate-600 hover:border-[#4dbdc6] hover:text-[#2b8f98] hover:bg-teal-50/40 transition cursor-pointer"
+                      >
+                        <Plus className="size-3.5" />
+                        Dodaj status
+                      </button>
+                    )}
                   </div>
+
+                  {globalStatuses.length === 0 && !addingStatus && (
+                    <p className="text-[11px] text-slate-400">
+                      Brak zdefiniowanych statusów. Dodane statusy będą dostępne globalnie dla wszystkich etapów.
+                    </p>
+                  )}
+
+                  {addingStatus && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          autoFocus
+                          type="text"
+                          maxLength={48}
+                          value={newStatusLabel}
+                          onChange={(e) => setNewStatusLabel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void (async () => {
+                                const trimmed = newStatusLabel.trim();
+                                if (!trimmed || creatingStatus) return;
+                                setCreatingStatus(true);
+                                try {
+                                  const created = await createGlobalStatus({
+                                    label: trimmed,
+                                    color: newStatusColor,
+                                  });
+                                  setNewStatusLabel("");
+                                  setAddingStatus(false);
+                                  await handleSelectStatus(created.key);
+                                  toast.success(
+                                    `Dodano globalny status „${created.label}”.`,
+                                  );
+                                } catch (err: unknown) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Nie udało się dodać statusu.",
+                                  );
+                                } finally {
+                                  setCreatingStatus(false);
+                                }
+                              })();
+                            } else if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setAddingStatus(false);
+                              setNewStatusLabel("");
+                            }
+                          }}
+                          placeholder="Nazwa globalnego statusu (np. W produkcji, Czeka na szybę...)"
+                          className="flex-1 min-w-[200px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#4dbdc6]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!newStatusLabel.trim() || creatingStatus}
+                          onClick={async () => {
+                            const trimmed = newStatusLabel.trim();
+                            if (!trimmed || creatingStatus) return;
+                            setCreatingStatus(true);
+                            try {
+                              const created = await createGlobalStatus({
+                                label: trimmed,
+                                color: newStatusColor,
+                              });
+                              setNewStatusLabel("");
+                              setAddingStatus(false);
+                              await handleSelectStatus(created.key);
+                              toast.success(
+                                `Dodano globalny status „${created.label}”.`,
+                              );
+                            } catch (err: unknown) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Nie udało się dodać statusu.",
+                              );
+                            } finally {
+                              setCreatingStatus(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition cursor-pointer"
+                        >
+                          {creatingStatus ? "Dodawanie..." : "Dodaj"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingStatus(false);
+                            setNewStatusLabel("");
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition cursor-pointer"
+                          title="Anuluj"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-slate-500 mr-1">
+                          Kolor:
+                        </span>
+                        {SCHEDULE_STAGE_STATUS_COLOR_PRESETS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setNewStatusColor(c)}
+                            style={{ backgroundColor: c }}
+                            className={`size-4.5 rounded-full transition-transform cursor-pointer ${
+                              newStatusColor === c
+                                ? "ring-2 ring-offset-1 ring-slate-900 scale-110"
+                                : "opacity-80 hover:opacity-100"
+                            }`}
+                            title={c}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

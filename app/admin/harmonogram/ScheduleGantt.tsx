@@ -249,6 +249,14 @@ export default function ScheduleGantt({
 } = {}) {
   const orders = useQuery(api.orders.listForSchedule) as ScheduleOrder[] | undefined;
   const stageDefsQuery = useQuery(api.stageChecklists.listScheduleStages, {});
+  const stageStatusesQuery = useQuery(
+    api.stageChecklists.listScheduleStageStatuses,
+    {},
+  );
+  const globalStageStatuses = useMemo(
+    () => stageStatusesQuery ?? [],
+    [stageStatusesQuery],
+  );
   const allStages = useMemo<ScheduleStageDef[]>(
     () => stageDefsQuery ?? [...CORE_SCHEDULE_STAGES],
     [stageDefsQuery],
@@ -763,6 +771,39 @@ export default function ScheduleGantt({
       return true;
     });
   }, [orders, stageFilter, selectedTeamIds, selectedRatings, selectedUserIds, searchTerm]);
+
+  const [collapsedClientIds, setCollapsedClientIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const toggleClientGroup = useCallback((clientId: string) => {
+    setCollapsedClientIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(clientId)) next.delete(clientId);
+      else next.add(clientId);
+      return next;
+    });
+  }, []);
+
+  const clientGroups = useMemo(() => {
+    const map = new Map<
+      Id<"clients">,
+      { clientId: Id<"clients">; clientName: string; orders: ScheduleOrder[] }
+    >();
+    for (const order of filteredOrders) {
+      const existing = map.get(order.clientId);
+      if (existing) {
+        existing.orders.push(order);
+      } else {
+        map.set(order.clientId, {
+          clientId: order.clientId,
+          clientName: order.clientName,
+          orders: [order],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [filteredOrders]);
 
   const hasActiveFilters =
     Boolean(searchTerm.trim()) ||
@@ -1434,8 +1475,9 @@ export default function ScheduleGantt({
             <span
               className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
               style={{ background: "var(--panel-2, #f1f5f9)", color: "var(--text-mute)" }}
+              title={`${filteredOrders.length} zleceń • ${clientGroups.length} klientów`}
             >
-              {filteredOrders.length}
+              {filteredOrders.length} • {clientGroups.length} kl.
             </span>
           </div>
 
@@ -2025,7 +2067,119 @@ export default function ScheduleGantt({
                   />
                 )}
 
-                {filteredOrders.map((order) => {
+                {clientGroups.map((group) => {
+                  const isGroupCollapsed =
+                    !tvMode && collapsedClientIds.has(String(group.clientId));
+                  const isClientShared = sharedClientIdSet.has(group.clientId);
+
+                  return (
+                    <React.Fragment key={group.clientId}>
+                      {/* Client Group Header Row */}
+                      <div
+                        className="flex border-b bg-slate-50/90"
+                        style={{
+                          minHeight: 36,
+                          borderColor: "var(--line, #e5e7eb)",
+                        }}
+                      >
+                        <div
+                          onClick={() => {
+                            if (!tvMode) toggleClientGroup(String(group.clientId));
+                          }}
+                          className={`sticky left-0 z-20 shrink-0 pl-2.5 pr-2.5 py-1.5 border-r flex items-center justify-between gap-2 bg-slate-100/95 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] ${
+                            !tvMode ? "cursor-pointer hover:bg-slate-200/70 transition-colors" : ""
+                          }`}
+                          style={{
+                            width: LEFT_PANEL_WIDTH,
+                            borderColor: "var(--line, #e5e7eb)",
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {!tvMode && (
+                              <span className="text-slate-400 shrink-0">
+                                {isGroupCollapsed ? (
+                                  <ChevronRight size={14} />
+                                ) : (
+                                  <ChevronDown size={14} />
+                                )}
+                              </span>
+                            )}
+                            <Link
+                              href={`/admin/klient/${group.clientId}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-[11.5px] font-bold text-slate-800 hover:text-slate-950 hover:underline truncate"
+                              title={group.clientName}
+                            >
+                              {group.clientName}
+                            </Link>
+                            <span
+                              className="px-1.5 py-0.2 rounded-full bg-white border border-slate-200/90 text-[10px] font-bold text-slate-600 shrink-0 tabular-nums"
+                              title={`Liczba zleceń: ${group.orders.length}`}
+                            >
+                              {group.orders.length}
+                            </span>
+                          </div>
+
+                          {!tvMode && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setContextMenu(null);
+                                setAddStageMenu(null);
+                                setSharingClient({
+                                  clientId: group.clientId,
+                                  clientName: group.clientName,
+                                });
+                              }}
+                              title={
+                                isClientShared
+                                  ? `Zarządzaj udostępnieniem harmonogramu: ${group.clientName}`
+                                  : `Udostępnij harmonogram klienta: ${group.clientName}`
+                              }
+                              className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                isClientShared
+                                  ? "border-teal-300 bg-teal-50 text-[#3caeb7] hover:bg-teal-100"
+                                  : "border-slate-200/90 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800 hover:border-slate-300"
+                              }`}
+                            >
+                              <Share2 size={12} />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Right timeline strip for group header */}
+                        <div
+                          style={{ width: timelineWidth, minHeight: 36 }}
+                          onPointerDown={handleTimelinePanStart}
+                          className={`relative shrink-0 select-none bg-slate-50/90 ${
+                            isPanning ? "cursor-grabbing" : "cursor-grab"
+                          }`}
+                        >
+                          <div className="absolute inset-0 flex pointer-events-none">
+                            {days.map((dTs) => {
+                              const dow = new Date(dTs).getDay();
+                              const isWeekend = dow === 0 || dow === 6;
+                              return (
+                                <div
+                                  key={dTs}
+                                  style={{
+                                    width: dayWidth,
+                                    borderColor: "rgba(226, 232, 240, 0.55)",
+                                    background: isWeekend
+                                      ? "rgba(148, 163, 184, 0.08)"
+                                      : "transparent",
+                                  }}
+                                  className="h-full border-r shrink-0"
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {!isGroupCollapsed &&
+                        group.orders.map((order) => {
                   const currentStageIdx = STAGE_ORDER[order.stageKey] ?? 0;
                   const unscheduledStages = allStages.filter((st) => {
                     const dates = getOrderStageDates(order, st.key);
@@ -2172,46 +2326,25 @@ export default function ScheduleGantt({
                                 </span>
                               )}
                             </div>
-                            <div
-                              className="text-[11px] truncate mt-0.5"
-                              style={{ color: "var(--text-mute)" }}
-                            >
-                              {order.customText?.trim() ? `${order.name} • ` : ""}
-                              {order.clientName}
-                              {order.investmentCity ? ` • ${order.investmentCity}` : ""}
-                              {order.installationTeamName
-                                ? ` • ${order.installationTeamName}`
-                                : ""}
-                            </div>
+                            {(() => {
+                              const subtitleParts = [
+                                order.customText?.trim() ? order.name : "",
+                                order.investmentCity ?? "",
+                                order.installationTeamName ?? "",
+                              ].filter(Boolean);
+                              if (subtitleParts.length === 0) return null;
+                              return (
+                                <div
+                                  className="text-[11px] truncate mt-0.5"
+                                  style={{ color: "var(--text-mute)" }}
+                                >
+                                  {subtitleParts.join(" • ")}
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {!tvMode && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setContextMenu(null);
-                                  setAddStageMenu(null);
-                                  setSharingClient({
-                                    clientId: order.clientId,
-                                    clientName: order.clientName,
-                                  });
-                                }}
-                                title={
-                                  sharedClientIdSet.has(order.clientId)
-                                    ? `Zarządzaj udostępnieniem harmonogramu: ${order.clientName}`
-                                    : `Udostępnij harmonogram klienta: ${order.clientName}`
-                                }
-                                className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                                  sharedClientIdSet.has(order.clientId)
-                                    ? "border-teal-200 bg-teal-50 text-[#3caeb7] hover:bg-teal-100"
-                                    : "border-slate-200/90 bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-800 hover:border-slate-300"
-                                }`}
-                              >
-                                <Share2 size={12} />
-                              </button>
-                            )}
                             {!tvMode && (
                               <button
                                 type="button"
@@ -2427,6 +2560,9 @@ export default function ScheduleGantt({
                     </div>
                   );
                 })}
+                    </React.Fragment>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -2493,7 +2629,10 @@ export default function ScheduleGantt({
               hoveredBar.order,
               hoveredBar.stage.key,
             );
-            const statusMeta = getStageStatusMeta(entry?.stageStatus);
+            const statusMeta = getStageStatusMeta(
+              entry?.stageStatus,
+              globalStageStatuses,
+            );
             const ov = entry?.visibleToClient;
             const vis = isStageVisibleToClient(hoveredBar.stage, ov);
             return (

@@ -879,7 +879,7 @@ export const getSharedClientSchedule = query({
         color: string;
         startDate: number;
         endDate: number;
-        stageStatus?: "planned" | "in_progress" | "completed" | "delayed" | "on_hold";
+        stageStatus?: string;
         completedAt?: number;
       }> = [];
 
@@ -973,10 +973,22 @@ export const getSharedClientSchedule = query({
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .map(({ key, label, color }) => ({ key, label, color }));
 
+    const stageStatusesDocs = await ctx.db
+      .query("scheduleStageStatuses")
+      .withIndex("by_sort_order")
+      .take(100);
+    const stageStatuses = stageStatusesDocs.map((s) => ({
+      key: s.key,
+      label: s.label,
+      color: s.color,
+      sortOrder: s.sortOrder,
+    }));
+
     return {
       clientName,
       orders: scheduleOrders,
       visibleLegend,
+      stageStatuses,
     };
   },
 });

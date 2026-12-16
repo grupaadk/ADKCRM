@@ -342,4 +342,50 @@ describe("Konfigurowalne etapy harmonogramu i widoczność dla klienta", () => {
     expect(adminEntryAfter?.completedAt).toBeUndefined();
     expect(adminEntryAfter?.completedBy).toBeUndefined();
   });
+
+  test("globalna lista statusów etapów jest pusta na start, użytkownik może dodawać i usuwać własne statusy", async () => {
+    const t = convexTest(schema);
+    const { asStaff } = await setupStaffUser(t);
+
+    // Pusta lista na start
+    const initial = await asStaff.query(
+      api.stageChecklists.listScheduleStageStatuses,
+      {},
+    );
+    expect(initial).toEqual([]);
+
+    // Dodanie dwóch globalnych statusów
+    const s1 = await asStaff.mutation(
+      api.stageChecklists.createScheduleStageStatus,
+      { label: "Czeka na szybę", color: "#d97706" },
+    );
+    const s2 = await asStaff.mutation(
+      api.stageChecklists.createScheduleStageStatus,
+      { label: "W lakierni", color: "#7c3aed" },
+    );
+
+    expect(s1.key).toBe("czeka_na_szybe");
+    expect(s2.key).toBe("w_lakierni");
+
+    const afterCreate = await asStaff.query(
+      api.stageChecklists.listScheduleStageStatuses,
+      {},
+    );
+    expect(afterCreate).toHaveLength(2);
+    expect(afterCreate.map((s) => s.label)).toEqual([
+      "Czeka na szybę",
+      "W lakierni",
+    ]);
+
+    // Usunięcie pierwszego statusu
+    await asStaff.mutation(api.stageChecklists.deleteScheduleStageStatus, {
+      id: s1._id,
+    });
+    const afterDelete = await asStaff.query(
+      api.stageChecklists.listScheduleStageStatuses,
+      {},
+    );
+    expect(afterDelete).toHaveLength(1);
+    expect(afterDelete[0].key).toBe("w_lakierni");
+  });
 });
