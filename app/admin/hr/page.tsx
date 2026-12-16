@@ -15,6 +15,8 @@ import {
   X,
   Calendar as CalendarIcon,
   Palmtree,
+  Plus,
+  Pencil,
 } from "lucide-react";
 import { EkipyView } from "@/app/admin/ekipy/page";
 import { FlotaView } from "@/app/admin/flota/page";
@@ -50,6 +52,7 @@ export default function HrPage() {
   const setLeaveCellMut = useMutation(api.hr.setLeaveCell);
   const setOvertimeCellMut = useMutation(api.hr.setOvertimeCell);
   const updateConfigMut = useMutation(api.hr.updateEmployeeSheetConfig);
+  const setVacationAllowanceMut = useMutation(api.hr.setEmployeeVacationAllowance);
 
   // Stan aktywnej (edytowanej) komórki w arkuszu
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
@@ -61,6 +64,15 @@ export default function HrPage() {
 
   // Modal konfiguracji limitów i widoczności kolumn
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(false);
+
+  // Modal dodawania/edycji rocznego limitu dni urlopowych (CTA na tabeli urlopowej, tylko admin)
+  const [allowanceModal, setAllowanceModal] = useState<{
+    userId: Id<"users">;
+    year: number;
+    daysCount: string;
+  } | null>(null);
+  const [allowanceError, setAllowanceError] = useState<string | null>(null);
+  const [isSavingAllowance, setIsSavingAllowance] = useState<boolean>(false);
 
   // Dzisiejsza data w formacie YYYY-MM-DD do kolorowania urlopów (przyszłe = niebieskie, przeszłe = ciemne)
   const todayStr = new Date().toISOString().split("T")[0];
@@ -75,6 +87,46 @@ export default function HrPage() {
   const employees = sheetData?.employees ?? [];
   const leaveEmployees = employees.filter((e) => e.showInLeaves);
   const overtimeEmployees = employees.filter((e) => e.showInOvertime);
+
+  const openAllowanceModal = (targetUserId?: Id<"users">) => {
+    const fallbackEmp =
+      (targetUserId ? employees.find((e) => e._id === targetUserId) : undefined) ??
+      leaveEmployees[0] ??
+      employees[0];
+    if (!fallbackEmp) return;
+    setAllowanceError(null);
+    setAllowanceModal({
+      userId: fallbackEmp._id,
+      year: selectedYear,
+      daysCount: String(fallbackEmp.vacationAllowance),
+    });
+  };
+
+  const handleSaveAllowance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allowanceModal || isSavingAllowance) return;
+    const parsedDays = parseInt(allowanceModal.daysCount, 10);
+    if (Number.isNaN(parsedDays) || parsedDays < 0 || parsedDays > 365) {
+      setAllowanceError("Podaj poprawną liczbę dni z zakresu 0–365.");
+      return;
+    }
+    setIsSavingAllowance(true);
+    setAllowanceError(null);
+    try {
+      await setVacationAllowanceMut({
+        userId: allowanceModal.userId,
+        year: allowanceModal.year,
+        daysCount: parsedDays,
+      });
+      setAllowanceModal(null);
+    } catch (err: unknown) {
+      setAllowanceError(
+        err instanceof Error ? err.message : "Nie udało się zapisać limitu dni urlopowych."
+      );
+    } finally {
+      setIsSavingAllowance(false);
+    }
+  };
 
   // Wysokość tabeli URLOPY: maksymalny limit urlopu wśród widocznych pracowników (minimum 26 wierszy)
   const maxLeaveAllowance = Math.max(
@@ -380,9 +432,22 @@ export default function HrPage() {
                           Urlopy {selectedYear}
                         </span>
                       </div>
-                      <span className="rounded-full bg-gray-200/70 px-2.5 py-0.5 text-[11px] font-semibold text-gray-600">
-                        {leaveEmployees.length} os.
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-gray-200/70 px-2.5 py-0.5 text-[11px] font-semibold text-gray-600">
+                          {leaveEmployees.length} os.
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => openAllowanceModal()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-brand/90"
+                            title={`Dodaj lub zmień roczny limit dni urlopowych (${selectedYear})`}
+                          >
+                            <Plus className="size-3.5" />
+                            Ustaw limit dni
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="overflow-x-auto">
@@ -407,9 +472,23 @@ export default function HrPage() {
                                     {emp.shortName}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 text-[10px] font-medium text-gray-400 tabular-nums">
-                                  {emp.usedLeaveDays} / {emp.vacationAllowance} dn.
-                                </div>
+                                {isAdmin ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAllowanceModal(emp._id)}
+                                    className="mt-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 tabular-nums transition hover:bg-brand/10 hover:text-brand"
+                                    title={`Zmień roczny limit dni urlopowych dla ${emp.shortName} (${selectedYear})`}
+                                  >
+                                    <span>
+                                      {emp.usedLeaveDays} / {emp.vacationAllowance} dn.
+                                    </span>
+                                    <Pencil className="size-2.5 opacity-70" />
+                                  </button>
+                                ) : (
+                                  <div className="mt-0.5 text-[10px] font-medium text-gray-400 tabular-nums">
+                                    {emp.usedLeaveDays} / {emp.vacationAllowance} dn.
+                                  </div>
+                                )}
                               </th>
                             ))}
                           </tr>
@@ -813,11 +892,13 @@ export default function HrPage() {
                           type="number"
                           min={0}
                           max={365}
+                          disabled={!isAdmin}
                           defaultValue={emp.vacationAllowance}
                           onBlur={(e) => {
+                            if (!isAdmin) return;
                             const val = parseInt(e.target.value, 10);
                             if (!Number.isNaN(val) && val !== emp.vacationAllowance) {
-                              void updateConfigMut({
+                              void setVacationAllowanceMut({
                                 userId: emp._id,
                                 year: selectedYear,
                                 daysCount: Math.max(0, Math.min(365, val)),
@@ -829,7 +910,7 @@ export default function HrPage() {
                               (e.target as HTMLInputElement).blur();
                             }
                           }}
-                          className="w-20 rounded-lg border border-gray-300 px-2.5 py-1 text-center text-sm font-semibold text-gray-900 tabular-nums focus:border-brand focus:outline-none"
+                          className="w-20 rounded-lg border border-gray-300 px-2.5 py-1 text-center text-sm font-semibold text-gray-900 tabular-nums focus:border-brand focus:outline-none disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
                         />
                       </td>
                       <td className="px-4 py-3 text-center">
@@ -878,6 +959,183 @@ export default function HrPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL USTAWIANIA ROCZNEGO LIMITU DNI URLOPOWYCH (TYLKO ADMIN) */}
+      {isAdmin && allowanceModal && sheetData && (() => {
+        const selectedEmp = employees.find((e) => e._id === allowanceModal.userId);
+        const parsedPreview = parseInt(allowanceModal.daysCount, 10);
+        const isCurrentSheetYear = allowanceModal.year === selectedYear;
+        const previewRemaining =
+          selectedEmp && !Number.isNaN(parsedPreview) && isCurrentSheetYear
+            ? parsedPreview - selectedEmp.usedLeaveDays
+            : null;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => setAllowanceModal(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+                <div>
+                  <h2 className="text-base font-bold text-gray-900">
+                    Limit dni urlopowych w roku
+                  </h2>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    Ustaw roczną pulę dni urlopu dla wybranego pracownika.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAllowanceModal(null)}
+                  className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                >
+                  <X className="size-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveAllowance} className="mt-4 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                    Pracownik
+                  </label>
+                  <select
+                    value={allowanceModal.userId}
+                    onChange={(e) => {
+                      const nextId = e.target.value as Id<"users">;
+                      const nextEmp = employees.find((emp) => emp._id === nextId);
+                      setAllowanceModal({
+                        ...allowanceModal,
+                        userId: nextId,
+                        daysCount:
+                          nextEmp && allowanceModal.year === selectedYear
+                            ? String(nextEmp.vacationAllowance)
+                            : allowanceModal.daysCount,
+                      });
+                    }}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 focus:border-brand focus:outline-none"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp._id} value={emp._id}>
+                        {emp.displayName} ({emp.shortName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                      Rok
+                    </label>
+                    <input
+                      type="number"
+                      min={2020}
+                      max={2100}
+                      value={allowanceModal.year}
+                      onChange={(e) => {
+                        const y = parseInt(e.target.value, 10);
+                        if (!Number.isNaN(y)) {
+                          setAllowanceModal({ ...allowanceModal, year: y });
+                        }
+                      }}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-900 tabular-nums focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                      Limit dni w roku
+                    </label>
+                    <input
+                      autoFocus
+                      type="number"
+                      min={0}
+                      max={365}
+                      required
+                      value={allowanceModal.daysCount}
+                      onChange={(e) =>
+                        setAllowanceModal({
+                          ...allowanceModal,
+                          daysCount: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-bold text-gray-900 tabular-nums focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Szybkie presety */}
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-gray-400">Szybki wybór:</span>
+                  {[20, 26, 30].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        setAllowanceModal({
+                          ...allowanceModal,
+                          daysCount: String(preset),
+                        })
+                      }
+                      className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+                        allowanceModal.daysCount === String(preset)
+                          ? "border-brand bg-brand/10 text-brand"
+                          : "border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100"
+                      }`}
+                    >
+                      {preset} dni
+                    </button>
+                  ))}
+                </div>
+
+                {/* Podgląd bieżącego wykorzystania w wybranym roku */}
+                {selectedEmp && previewRemaining !== null && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                      previewRemaining < 0
+                        ? "border-amber-200 bg-amber-50 text-amber-800"
+                        : "border-gray-200 bg-gray-50 text-gray-600"
+                    }`}
+                  >
+                    W roku <strong>{allowanceModal.year}</strong> wykorzystano{" "}
+                    <strong>{selectedEmp.usedLeaveDays} dn.</strong> — po zapisie pozostanie{" "}
+                    <strong className={previewRemaining < 0 ? "text-red-600" : "text-gray-900"}>
+                      {previewRemaining} dn.
+                    </strong>
+                    {previewRemaining < 0 && " (przekroczony limit)."}
+                  </div>
+                )}
+
+                {allowanceError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {allowanceError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 border-t border-gray-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setAllowanceModal(null)}
+                    className="rounded-lg px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  >
+                    Anuluj
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingAllowance}
+                    className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-brand/90 disabled:opacity-50"
+                  >
+                    {isSavingAllowance ? "Zapisywanie..." : "Zapisz limit"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -309,4 +309,63 @@ describe("Moduł HR (Urlopy i Nadgodziny)", () => {
     expect(emp1After?.usedLeaveDays).toBe(1);
     expect(emp1After?.leaveCells[0]).toBeUndefined();
   });
+
+  test("setEmployeeVacationAllowance ustawia limit per rok (tylko admin) i nie nadpisuje innych lat", async () => {
+    const t = convexTest(schema);
+
+    const { workerId, adminId } = await t.run(async (ctx) => {
+      const wId = await ctx.db.insert("users", {
+        email: "urlopowicz@adkokna.pl",
+        firstName: "Marek",
+        displayName: "Marek K.",
+        role: "sales",
+        isActive: true,
+      });
+      const aId = await ctx.db.insert("users", {
+        email: "admin-hr@adkokna.pl",
+        displayName: "Admin HR",
+        role: "admin",
+        isActive: true,
+      });
+      return { workerId: wId, adminId: aId };
+    });
+
+    const workerCtx = t.withIdentity({ subject: workerId });
+    const adminCtx = t.withIdentity({ subject: adminId });
+
+    // Pracownik bez roli admin nie może ustawić limitu
+    await expect(
+      workerCtx.mutation(api.hr.setEmployeeVacationAllowance, {
+        userId: workerId,
+        year: 2027,
+        daysCount: 30,
+      })
+    ).rejects.toThrow("Forbidden");
+
+    // Walidacja zakresu 0-365
+    await expect(
+      adminCtx.mutation(api.hr.setEmployeeVacationAllowance, {
+        userId: workerId,
+        year: 2027,
+        daysCount: 400,
+      })
+    ).rejects.toThrow("0–365");
+
+    // Admin ustawia limit 20 dni na rok 2027 (inny niż bieżący)
+    const futureYear = new Date().getFullYear() + 1;
+    const currentYear = new Date().getFullYear();
+
+    await adminCtx.mutation(api.hr.setEmployeeVacationAllowance, {
+      userId: workerId,
+      year: futureYear,
+      daysCount: 20,
+    });
+
+    const sheetFuture = await adminCtx.query(api.hr.getSpreadsheetData, { year: futureYear });
+    const sheetCurrent = await adminCtx.query(api.hr.getSpreadsheetData, { year: currentYear });
+
+    expect(sheetFuture.employees.find((e) => e._id === workerId)?.vacationAllowance).toBe(20);
+    // Rok bieżący nadal ma domyślne 26 dni
+    expect(sheetCurrent.employees.find((e) => e._id === workerId)?.vacationAllowance).toBe(26);
+  });
 });

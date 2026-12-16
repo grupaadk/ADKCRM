@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import toast from "react-hot-toast";
 import StageTasksDrawer from "@/components/StageTasksDrawer";
+import ShareClientScheduleModal from "@/components/ShareClientScheduleModal";
 import {
   ArrowLeft,
   Calendar,
@@ -22,6 +23,7 @@ import {
   Minimize2,
   Plus,
   Search,
+  Share2,
   Star,
   Trash2,
   Tv,
@@ -230,6 +232,18 @@ export default function ScheduleGantt({
 } = {}) {
   const orders = useQuery(api.orders.listForSchedule) as ScheduleOrder[] | undefined;
   const updateOrder = useMutation(api.orders.update);
+  const sharedClientIds = useQuery(
+    api.clients.listActiveScheduleShareClientIds,
+    tvMode ? "skip" : {},
+  );
+  const sharedClientIdSet = useMemo(
+    () => new Set<Id<"clients">>(sharedClientIds ?? []),
+    [sharedClientIds],
+  );
+  const [sharingClient, setSharingClient] = useState<{
+    clientId: Id<"clients">;
+    clientName: string;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1915,53 +1929,81 @@ export default function ScheduleGantt({
                             </div>
                           </div>
 
-                          {unscheduledStages.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setContextMenu(null);
-                                if (isPlacingThisRow) {
-                                  setPlacingStage(null);
-                                  return;
-                                }
-                                if (unscheduledStages.length === 1) {
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!tvMode && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setContextMenu(null);
                                   setAddStageMenu(null);
-                                  setPlacingStage({
-                                    order,
-                                    stageKey: unscheduledStages[0].key,
-                                    hoverDayTs: null,
+                                  setSharingClient({
+                                    clientId: order.clientId,
+                                    clientName: order.clientName,
                                   });
-                                  return;
+                                }}
+                                title={
+                                  sharedClientIdSet.has(order.clientId)
+                                    ? `Zarządzaj udostępnieniem harmonogramu: ${order.clientName}`
+                                    : `Udostępnij harmonogram klienta: ${order.clientName}`
                                 }
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                setAddStageMenu((prev) =>
-                                  prev?.order._id === order._id
-                                    ? null
-                                    : {
-                                        order,
-                                        stages: unscheduledStages,
-                                        x: rect.right + 6,
-                                        y: rect.top,
-                                      },
-                                );
-                              }}
-                              title={
-                                isPlacingThisRow
-                                  ? "Anuluj umieszczanie etapu (Esc)"
-                                  : unscheduledStages.length === 1
-                                  ? `Umieść na osi: ${unscheduledStages[0].label}`
-                                  : "Dodaj etap na oś czasu"
-                              }
-                              className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                                isPlacingThisRow
-                                  ? "border-slate-900 bg-slate-900 text-white hover:bg-slate-800"
-                                  : "border-slate-200/90 bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-800 hover:border-slate-300"
-                              }`}
-                            >
-                              {isPlacingThisRow ? <X size={13} /> : <Plus size={13} />}
-                            </button>
-                          )}
+                                className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                  sharedClientIdSet.has(order.clientId)
+                                    ? "border-teal-200 bg-teal-50 text-[#3caeb7] hover:bg-teal-100"
+                                    : "border-slate-200/90 bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-800 hover:border-slate-300"
+                                }`}
+                              >
+                                <Share2 size={12} />
+                              </button>
+                            )}
+                            {unscheduledStages.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setContextMenu(null);
+                                  if (isPlacingThisRow) {
+                                    setPlacingStage(null);
+                                    return;
+                                  }
+                                  if (unscheduledStages.length === 1) {
+                                    setAddStageMenu(null);
+                                    setPlacingStage({
+                                      order,
+                                      stageKey: unscheduledStages[0].key,
+                                      hoverDayTs: null,
+                                    });
+                                    return;
+                                  }
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setAddStageMenu((prev) =>
+                                    prev?.order._id === order._id
+                                      ? null
+                                      : {
+                                          order,
+                                          stages: unscheduledStages,
+                                          x: rect.right + 6,
+                                          y: rect.top,
+                                        },
+                                  );
+                                }}
+                                title={
+                                  isPlacingThisRow
+                                    ? "Anuluj umieszczanie etapu (Esc)"
+                                    : unscheduledStages.length === 1
+                                    ? `Umieść na osi: ${unscheduledStages[0].label}`
+                                    : "Dodaj etap na oś czasu"
+                                }
+                                className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                  isPlacingThisRow
+                                    ? "border-slate-900 bg-slate-900 text-white hover:bg-slate-800"
+                                    : "border-slate-200/90 bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-800 hover:border-slate-300"
+                                }`}
+                              >
+                                {isPlacingThisRow ? <X size={13} /> : <Plus size={13} />}
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {/* Right timeline cell */}
@@ -2630,6 +2672,15 @@ export default function ScheduleGantt({
         order={currentSelectedOrder}
         stageKey={selectedStageTarget?.stageKey ?? null}
       />
+
+      {/* Modal udostępniania harmonogramu klienta */}
+      {sharingClient && (
+        <ShareClientScheduleModal
+          clientId={sharingClient.clientId}
+          clientName={sharingClient.clientName}
+          onClose={() => setSharingClient(null)}
+        />
+      )}
     </div>
   );
 }

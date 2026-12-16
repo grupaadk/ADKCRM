@@ -1229,6 +1229,23 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_user_year", ["userId", "year"]),
 
+  // Udostępnianie harmonogramu klienta na zewnątrz (link + login + PIN)
+  clientScheduleShares: defineTable({
+    clientId: v.id("clients"),
+    token: v.string(),
+    login: v.string(),
+    loginDisplay: v.string(),
+    pinHash: v.string(),
+    pinSalt: v.string(),
+    isActive: v.boolean(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    lastAccessedAt: v.optional(v.number()),
+  })
+    .index("by_client", ["clientId"])
+    .index("by_token", ["token"]),
+
   // ── Moduł Nowego Konfiguratora CAD i Ofert ──
   // Kategorie konstrukcji CAD (np. Systemy szklane, Stolarka aluminiowa)
   constructionCategories: defineTable({

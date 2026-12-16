@@ -544,11 +544,17 @@ export const setEmployeeVacationAllowance = mutation({
   handler: async (ctx, args) => {
     await requireRole(ctx, "admin");
 
-    if (args.daysCount < 0) {
-      throw new ConvexError("Limit dni urlopu nie może być ujemny.");
+    if (args.daysCount < 0 || args.daysCount > 365) {
+      throw new ConvexError("Limit dni urlopu musi mieścić się w przedziale 0–365.");
     }
 
-    const targetYear = args.year ?? new Date().getFullYear();
+    const user = await ctx.db.get(args.userId);
+    if (!user) {
+      throw new ConvexError("Pracownik nie istnieje.");
+    }
+
+    const currentYear = new Date().getFullYear();
+    const targetYear = args.year ?? currentYear;
 
     const existing = await ctx.db
       .query("hrLeaveAllowances")
@@ -571,9 +577,11 @@ export const setEmployeeVacationAllowance = mutation({
       });
     }
 
-    await ctx.db.patch(args.userId, {
-      vacationDaysAllowance: args.daysCount,
-    });
+    if (targetYear === currentYear) {
+      await ctx.db.patch(args.userId, {
+        vacationDaysAllowance: args.daysCount,
+      });
+    }
 
     return { success: true, year: targetYear, daysCount: args.daysCount };
   },

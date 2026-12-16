@@ -1,9 +1,10 @@
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { query, mutation, action, internalMutation } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { requireUser, userIdentifier } from "./lib/auth";
 import { normalizePhoneForDb } from "./lib/phone";
+import { resolveStatuses, type StatusDef } from "../lib/statuses";
 
 // Lista wszystkich klientów
 export const list = query({
@@ -504,5 +505,370 @@ export const normalizeAllPhonesMigration = mutation({
     }
 
     return { updatedClients, updatedSubmissions };
+  },
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// UDOSTĘPNIANIE HARMONOGRAMU KLIENTA NA ZEWNĄTRZ (LINK + LOGIN + PIN)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CLIENT_SCHEDULE_STAGES = [
+  {
+    key: "kitting" as const,
+    keys: ["kitting", "kompletacja"],
+    labels: ["kompletacja"],
+  },
+  {
+    key: "installation" as const,
+    keys: ["installation"],
+    labels: ["montaż", "montaz"],
+  },
+];
+
+function resolveClientScheduleStageKey(
+  statusKey: string,
+  registry: StatusDef[],
+): "kitting" | "installation" | null {
+  const keyLower = statusKey.trim().toLowerCase();
+  const def = registry.find((s) => s.key === statusKey);
+  const labelLower = def?.label?.trim().toLowerCase();
+
+  for (const stage of CLIENT_SCHEDULE_STAGES) {
+    if (stage.keys.some((k) => k === keyLower)) return stage.key;
+    if (labelLower && stage.labels.some((l) => l === labelLower)) return stage.key;
+  }
+  return null;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function randomHex(byteLength: number): string {
+  const buf = new Uint8Array(byteLength);
+  crypto.getRandomValues(buf);
+  return bytesToHex(buf);
+}
+
+async function hashSchedulePin(pin: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function normalizeShareLogin(login: string): string {
+  return login.trim().toLowerCase();
+}
+
+function validateShareLogin(login: string) {
+  const trimmed = login.trim();
+  if (trimmed.length < 2) {
+    throw new ConvexError("Login musi mieć co najmniej 2 znaki.");
+  }
+  if (trimmed.length > 64) {
+    throw new ConvexError("Login może mieć maksymalnie 64 znaki.");
+  }
+}
+
+function validateSharePin(pin: string) {
+  const trimmed = pin.trim();
+  if (!/^\d{4,8}$/.test(trimmed)) {
+    throw new ConvexError("PIN musi składać się z 4 do 8 cyfr.");
+  }
+}
+
+/** Zwraca listę ID klientów z aktywnym linkiem do harmonogramu. */
+export const listActiveScheduleShareClientIds = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireUser(ctx);
+    const shares = await ctx.db.query("clientScheduleShares").take(500);
+    return shares.filter((s) => s.isActive).map((s) => s.clientId);
+  },
+});
+
+/** Pobiera metadane udostępnienia harmonogramu dla konkretnego klienta (bez hasha PIN-u). */
+export const getScheduleShareByClient = query({
+  args: {
+    clientId: v.id("clients"),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const share = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .first();
+
+    if (!share) return null;
+
+    return {
+      _id: share._id,
+      clientId: share.clientId,
+      token: share.token,
+      login: share.loginDisplay,
+      isActive: share.isActive,
+      createdAt: share.createdAt,
+      updatedAt: share.updatedAt,
+      lastAccessedAt: share.lastAccessedAt,
+    };
+  },
+});
+
+/** Tworzy lub aktualizuje udostępnienie harmonogramu klienta (login + PIN). */
+export const upsertScheduleShare = mutation({
+  args: {
+    clientId: v.id("clients"),
+    login: v.string(),
+    pin: v.string(),
+    regenerateToken: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+
+    const client = await ctx.db.get(args.clientId);
+    if (!client) {
+      throw new ConvexError("Klient nie istnieje.");
+    }
+
+    validateShareLogin(args.login);
+    validateSharePin(args.pin);
+
+    const loginDisplay = args.login.trim();
+    const loginNormalized = normalizeShareLogin(args.login);
+    const pinTrimmed = args.pin.trim();
+    const pinSalt = randomHex(16);
+    const pinHash = await hashSchedulePin(pinTrimmed, pinSalt);
+    const now = Date.now();
+
+    const existing = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .first();
+
+    if (existing) {
+      const nextToken = args.regenerateToken ? randomHex(16) : existing.token;
+      await ctx.db.patch(existing._id, {
+        token: nextToken,
+        login: loginNormalized,
+        loginDisplay,
+        pinHash,
+        pinSalt,
+        isActive: true,
+        updatedAt: now,
+      });
+      return {
+        shareId: existing._id,
+        token: nextToken,
+        login: loginDisplay,
+        isActive: true,
+      };
+    }
+
+    const token = randomHex(16);
+    const shareId = await ctx.db.insert("clientScheduleShares", {
+      clientId: args.clientId,
+      token,
+      login: loginNormalized,
+      loginDisplay,
+      pinHash,
+      pinSalt,
+      isActive: true,
+      createdBy: user._id,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    return {
+      shareId,
+      token,
+      login: loginDisplay,
+      isActive: true,
+    };
+  },
+});
+
+/** Włącza lub wyłącza aktywność linku udostępniania. */
+export const setScheduleShareActive = mutation({
+  args: {
+    clientId: v.id("clients"),
+    isActive: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const existing = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .first();
+
+    if (!existing) {
+      throw new ConvexError("Udostępnienie dla tego klienta nie istnieje.");
+    }
+
+    await ctx.db.patch(existing._id, {
+      isActive: args.isActive,
+      updatedAt: Date.now(),
+    });
+    return { isActive: args.isActive };
+  },
+});
+
+/** Trwale usuwa udostępnienie harmonogramu klienta. */
+export const deleteScheduleShare = mutation({
+  args: {
+    clientId: v.id("clients"),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const existing = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .first();
+
+    if (existing) {
+      await ctx.db.delete(existing._id);
+    }
+    return { deleted: true };
+  },
+});
+
+/** Publiczne sprawdzenie czy link istnieje i jest aktywny (nie ujawnia danych klienta). */
+export const getPublicScheduleShareInfo = query({
+  args: {
+    token: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const share = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_token", (q) => q.eq("token", args.token))
+      .first();
+
+    if (!share) {
+      return { exists: false, isActive: false };
+    }
+    return { exists: true, isActive: share.isActive };
+  },
+});
+
+/** Publiczna weryfikacja loginu i PIN-u klienta na zewnętrznym linku. */
+export const verifyClientScheduleAccess = mutation({
+  args: {
+    token: v.string(),
+    login: v.string(),
+    pin: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const share = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_token", (q) => q.eq("token", args.token))
+      .first();
+
+    if (!share || !share.isActive) {
+      throw new ConvexError("Ten link do harmonogramu jest nieaktywny lub nie istnieje.");
+    }
+
+    const inputLogin = normalizeShareLogin(args.login);
+    const computedHash = await hashSchedulePin(args.pin.trim(), share.pinSalt);
+
+    if (inputLogin !== share.login || computedHash !== share.pinHash) {
+      throw new ConvexError("Nieprawidłowy login lub PIN.");
+    }
+
+    await ctx.db.patch(share._id, {
+      lastAccessedAt: Date.now(),
+    });
+
+    return { ok: true };
+  },
+});
+
+/**
+ * Publiczne pobranie harmonogramu konkretnego klienta po weryfikacji token + login + pin.
+ * Zwraca wyłącznie bezpieczne pola (bez marży, ratingu, opiekunów i innych klientów).
+ */
+export const getSharedClientSchedule = query({
+  args: {
+    token: v.string(),
+    login: v.string(),
+    pin: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const share = await ctx.db
+      .query("clientScheduleShares")
+      .withIndex("by_token", (q) => q.eq("token", args.token))
+      .first();
+
+    if (!share || !share.isActive) {
+      return null;
+    }
+
+    const inputLogin = normalizeShareLogin(args.login);
+    const computedHash = await hashSchedulePin(args.pin.trim(), share.pinSalt);
+    if (inputLogin !== share.login || computedHash !== share.pinHash) {
+      return null;
+    }
+
+    const client = await ctx.db.get(share.clientId);
+    if (!client) {
+      return null;
+    }
+
+    const clientName =
+      client.clientType === "business" && client.companyName
+        ? client.companyName
+        : `${client.firstName} ${client.lastName}`.trim() || "Klient";
+
+    const config = await ctx.db.query("crmConfig").first();
+    const registry = resolveStatuses(
+      config?.statuses as StatusDef[] | undefined,
+      config?.statusLabels,
+    );
+    const defMap = new Map(registry.map((d) => [d.key, d]));
+
+    const clientOrders = await ctx.db
+      .query("orders")
+      .withIndex("by_client", (q) => q.eq("clientId", share.clientId))
+      .take(200);
+
+    const scheduleOrders = clientOrders
+      .map((order) => {
+        const stageKey = resolveClientScheduleStageKey(order.status, registry);
+        if (!stageKey) return null;
+        const statusDef = defMap.get(order.status);
+
+        return {
+          _id: order._id,
+          name: order.name ?? "Zlecenie",
+          customText: order.customText,
+          investmentCity: order.investmentCity ?? client.city ?? "",
+          status: order.status,
+          statusLabel: statusDef?.label ?? order.status,
+          stageKey,
+          completionStartDate: order.completionStartDate,
+          completionEndDate: order.completionEndDate,
+          installationPhaseStartDate: order.installationPhaseStartDate,
+          installationPhaseEndDate: order.installationPhaseEndDate,
+        };
+      })
+      .filter((o): o is NonNullable<typeof o> => o !== null);
+
+    scheduleOrders.sort((a, b) => {
+      const aMin = Math.min(
+        a.completionStartDate ?? Number.POSITIVE_INFINITY,
+        a.installationPhaseStartDate ?? Number.POSITIVE_INFINITY,
+      );
+      const bMin = Math.min(
+        b.completionStartDate ?? Number.POSITIVE_INFINITY,
+        b.installationPhaseStartDate ?? Number.POSITIVE_INFINITY,
+      );
+      if (aMin !== bMin) return aMin - bMin;
+      return (a.customText || a.name).localeCompare(b.customText || b.name, "pl");
+    });
+
+    return {
+      clientName,
+      orders: scheduleOrders,
+    };
   },
 });
