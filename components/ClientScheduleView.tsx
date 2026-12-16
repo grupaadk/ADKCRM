@@ -10,6 +10,11 @@ import {
   MoveHorizontal,
   X,
 } from "lucide-react";
+import {
+  getStageStatusMeta,
+  hexToRgba,
+  type ScheduleStageStatus,
+} from "@/lib/scheduleStages";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -23,6 +28,21 @@ const ZOOM_DAY_WIDTH: Record<ZoomLevel, number> = {
 
 const WEEKDAY_SHORT = ["Nd", "Pn", "Wt", "Śr", "Cz", "Pt", "Sb"];
 
+export interface SharedClientOrderStage {
+  key: string;
+  label: string;
+  color: string;
+  startDate: number;
+  endDate: number;
+  stageStatus?: ScheduleStageStatus;
+}
+
+export interface SharedClientLegendItem {
+  key: string;
+  label: string;
+  color: string;
+}
+
 export interface SharedClientOrder {
   _id: string;
   name: string;
@@ -35,13 +55,16 @@ export interface SharedClientOrder {
   completionEndDate?: number;
   installationPhaseStartDate?: number;
   installationPhaseEndDate?: number;
+  stages?: SharedClientOrderStage[];
 }
 
 interface SelectedBarInfo {
   orderName: string;
   city?: string;
   stageLabel: string;
-  stageKey: "kitting" | "installation";
+  stageKey: string;
+  stageColor: string;
+  stageStatus?: ScheduleStageStatus;
   start: number;
   end: number;
   spanDays: number;
@@ -75,12 +98,14 @@ function formatPlDate(ts?: number): string {
 type ClientScheduleViewProps = Readonly<{
   clientName: string;
   orders: SharedClientOrder[];
+  visibleLegend?: SharedClientLegendItem[];
   onLogout: () => void;
 }>;
 
 export default function ClientScheduleView({
   clientName,
   orders,
+  visibleLegend,
   onLogout,
 }: ClientScheduleViewProps) {
   const [zoom, setZoom] = useState<ZoomLevel>("week");
@@ -104,7 +129,12 @@ export default function ClientScheduleView({
     let maxTs = addDays(todayTs, 60);
 
     for (const o of orders) {
+      const stageDates = (o.stages ?? []).flatMap((st) => [
+        st.startDate,
+        st.endDate,
+      ]);
       const candidates = [
+        ...stageDates,
         o.completionStartDate,
         o.completionEndDate,
         o.installationPhaseStartDate,
@@ -193,6 +223,16 @@ export default function ClientScheduleView({
     scrollRef.current.scrollLeft = targetX;
   }, [todayOffsetDays, dayWidth]);
 
+  // Zamknięcie dolnego panelu etapu klawiszem Esc
+  useEffect(() => {
+    if (!selectedBar) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedBar(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedBar]);
+
   // Obsługa kółka myszy -> płynne przewijanie horyzontalne na osi czasu
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
     const el = scrollRef.current;
@@ -262,17 +302,32 @@ export default function ClientScheduleView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Legenda */}
-          <div className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 rounded-sm bg-sky-600" />
-              Kompletacja
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 rounded-sm bg-emerald-600" />
-              Montaż
-            </span>
-          </div>
+          {/* Legenda — wyłącznie etapy widoczne dla klienta */}
+          {(() => {
+            const legendItems: SharedClientLegendItem[] =
+              visibleLegend && visibleLegend.length > 0
+                ? visibleLegend
+                : [
+                    { key: "kitting", label: "Kompletacja", color: "#0284c7" },
+                    { key: "installation", label: "Montaż", color: "#059669" },
+                  ];
+            return (
+              <div className="flex flex-wrap items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600">
+                {legendItems.map((item) => (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span
+                      className="size-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Zoom */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
@@ -433,58 +488,63 @@ export default function ClientScheduleView({
                 {/* Rows */}
                 <div className="divide-y divide-slate-200/80">
                   {orders.map((order) => {
-                    const kittingStart = order.completionStartDate
-                      ? normalizeDayStart(order.completionStartDate)
-                      : null;
-                    const kittingEnd = order.completionEndDate
-                      ? normalizeDayStart(order.completionEndDate)
-                      : kittingStart;
-
-                    const instStart = order.installationPhaseStartDate
-                      ? normalizeDayStart(order.installationPhaseStartDate)
-                      : null;
-                    const instEnd = order.installationPhaseEndDate
-                      ? normalizeDayStart(order.installationPhaseEndDate)
-                      : instStart;
-
                     const orderTitle = order.customText?.trim() || order.name;
 
-                    const bars: Array<{
-                      key: "kitting" | "installation";
-                      label: string;
-                      start: number;
-                      end: number;
-                      bg: string;
-                      border: string;
-                      text: string;
-                      top: number;
-                    }> = [];
+                    const rawStages: SharedClientOrderStage[] =
+                      order.stages !== undefined
+                        ? order.stages
+                        : [
+                            ...(order.completionStartDate
+                              ? [
+                                  {
+                                    key: "kitting",
+                                    label: "Kompletacja",
+                                    color: "#0284c7",
+                                    startDate: order.completionStartDate,
+                                    endDate:
+                                      order.completionEndDate ??
+                                      order.completionStartDate,
+                                  },
+                                ]
+                              : []),
+                            ...(order.installationPhaseStartDate
+                              ? [
+                                  {
+                                    key: "installation",
+                                    label: "Montaż",
+                                    color: "#059669",
+                                    startDate: order.installationPhaseStartDate,
+                                    endDate:
+                                      order.installationPhaseEndDate ??
+                                      order.installationPhaseStartDate,
+                                  },
+                                ]
+                              : []),
+                          ];
 
-                    if (kittingStart && kittingEnd) {
-                      bars.push({
-                        key: "kitting",
-                        label: "Kompletacja",
-                        start: kittingStart,
-                        end: Math.max(kittingStart, kittingEnd),
-                        bg: "rgba(2, 132, 199, 0.16)",
-                        border: "rgba(2, 132, 199, 0.55)",
-                        text: "#0369a1",
-                        top: instStart ? 7 : 18,
-                      });
-                    }
+                    const bars = rawStages.map((st, idx) => {
+                      const start = normalizeDayStart(st.startDate);
+                      const end = Math.max(start, normalizeDayStart(st.endDate));
+                      const top =
+                        rawStages.length === 1 ? 20 : 8 + idx * 28;
+                      return {
+                        key: st.key,
+                        label: st.label,
+                        color: st.color,
+                        stageStatus: st.stageStatus,
+                        start,
+                        end,
+                        bg: hexToRgba(st.color, 0.16),
+                        border: hexToRgba(st.color, 0.55),
+                        text: st.color,
+                        top,
+                      };
+                    });
 
-                    if (instStart && instEnd) {
-                      bars.push({
-                        key: "installation",
-                        label: "Montaż",
-                        start: instStart,
-                        end: Math.max(instStart, instEnd),
-                        bg: "rgba(5, 150, 105, 0.16)",
-                        border: "rgba(5, 150, 105, 0.55)",
-                        text: "#047857",
-                        top: kittingStart ? 35 : 18,
-                      });
-                    }
+                    const rowHeightPx = Math.max(
+                      64,
+                      16 + bars.length * 28,
+                    );
 
                     return (
                       <div
@@ -502,23 +562,19 @@ export default function ClientScheduleView({
                           >
                             {orderTitle}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
-                            {order.investmentCity && (
+                          {order.investmentCity && (
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
                               <span className="inline-flex items-center gap-0.5 truncate">
                                 <MapPin className="size-3 text-slate-400 shrink-0" />
                                 <span className="truncate">{order.investmentCity}</span>
                               </span>
-                            )}
-                            {order.investmentCity && <span>•</span>}
-                            <span className="font-medium text-slate-600 truncate">
-                              {order.statusLabel}
-                            </span>
-                          </div>
+                            </div>
+                          )}
                         </div>
 
                         {/* Timeline cells & bars */}
                         <div
-                          style={{ width: timelineWidth, height: 64 }}
+                          style={{ width: timelineWidth, height: rowHeightPx }}
                           className="relative flex"
                         >
                           {/* Background day grid */}
@@ -546,6 +602,7 @@ export default function ClientScheduleView({
                             const spanDays = Math.max(1, diffDays(bar.start, bar.end) + 1);
                             const leftPx = leftDays * dayWidth + 2;
                             const widthPx = Math.max(26, spanDays * dayWidth - 4);
+                            const statusMeta = getStageStatusMeta(bar.stageStatus);
                             return (
                               <button
                                 key={bar.key}
@@ -557,6 +614,8 @@ export default function ClientScheduleView({
                                     city: order.investmentCity,
                                     stageLabel: bar.label,
                                     stageKey: bar.key,
+                                    stageColor: bar.color,
+                                    stageStatus: bar.stageStatus,
                                     start: bar.start,
                                     end: bar.end,
                                     spanDays,
@@ -571,11 +630,29 @@ export default function ClientScheduleView({
                                   borderColor: bar.border,
                                   color: bar.text,
                                 }}
-                                title={`${bar.label}: ${formatPlDate(bar.start)} – ${formatPlDate(bar.end)} (${spanDays} dn.)`}
+                                title={`${bar.label}: ${formatPlDate(bar.start)} – ${formatPlDate(bar.end)} (${spanDays} dn.)${statusMeta ? ` • Status: ${statusMeta.label}` : ""}`}
                                 className="absolute rounded-md border px-2 flex items-center gap-1.5 text-[11px] font-bold truncate z-10 cursor-pointer hover:brightness-95 transition text-left"
                               >
+                                {statusMeta && (
+                                  <span
+                                    className="size-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: statusMeta.color }}
+                                    title={`Status: ${statusMeta.label}`}
+                                  />
+                                )}
                                 <span className="truncate">{bar.label}</span>
-                                {widthPx > 130 && (
+                                {statusMeta && widthPx > 120 && (
+                                  <span
+                                    style={{
+                                      backgroundColor: hexToRgba(statusMeta.color, 0.16),
+                                      color: statusMeta.color,
+                                    }}
+                                    className="px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0"
+                                  >
+                                    {statusMeta.label}
+                                  </span>
+                                )}
+                                {widthPx > 190 && (
                                   <span className="text-[10px] font-medium opacity-85 truncate">
                                     {formatPlDate(bar.start)} – {formatPlDate(bar.end)}
                                   </span>
@@ -591,43 +668,98 @@ export default function ClientScheduleView({
               </div>
             </div>
 
-            {/* Bottom bar showing clicked stage details */}
-            {selectedBar && (
-              <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                      selectedBar.stageKey === "kitting"
-                        ? "bg-sky-500/20 text-sky-200"
-                        : "bg-emerald-500/20 text-emerald-200"
-                    }`}
-                  >
-                    <span
-                      className={`size-2 rounded-full ${
-                        selectedBar.stageKey === "kitting" ? "bg-sky-400" : "bg-emerald-400"
-                      }`}
-                    />
-                    {selectedBar.stageLabel}
-                  </span>
-                  <strong className="font-semibold">{selectedBar.orderName}</strong>
-                  {selectedBar.city && (
-                    <span className="text-slate-400">{selectedBar.city}</span>
-                  )}
-                  <span className="text-slate-300 tabular-nums">
-                    {formatPlDate(selectedBar.start)} – {formatPlDate(selectedBar.end)}{" "}
-                    <span className="text-slate-400">({selectedBar.spanDays} dn.)</span>
-                  </span>
-                </div>
-                <button
-                  type="button"
+            {/* Wysuwany od dołu panel szczegółów etapu (wyłącznie dane widoczne dla klienta) */}
+            {selectedBar && (() => {
+              const statusMeta = getStageStatusMeta(selectedBar.stageStatus);
+              return (
+                <div
+                  className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/30 backdrop-blur-[1px]"
                   onClick={() => setSelectedBar(null)}
-                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-                  title="Zamknij"
                 >
-                  <X className="size-4" />
-                </button>
-              </div>
-            )}
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Szczegóły etapu ${selectedBar.stageLabel}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-2xl rounded-t-2xl bg-white border-t border-x border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden animate-in slide-in-from-bottom duration-200"
+                  >
+                    <div className="pt-2 pb-1 flex justify-center">
+                      <div className="w-10 h-1 rounded-full bg-slate-300" />
+                    </div>
+
+                    <div className="px-5 pb-5 pt-1 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              style={{ backgroundColor: selectedBar.stageColor }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
+                            >
+                              {selectedBar.stageLabel}
+                            </span>
+                            <h2 className="text-sm font-bold text-slate-900 truncate">
+                              {selectedBar.orderName}
+                            </h2>
+                          </div>
+                          {selectedBar.city && (
+                            <div className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
+                              <MapPin className="size-3.5 text-slate-400 shrink-0" />
+                              <span>{selectedBar.city}</span>
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBar(null)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
+                          title="Zamknij"
+                        >
+                          <X className="size-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                            Termin realizacji etapu
+                          </div>
+                          <div className="mt-1 text-xs font-bold text-slate-800 tabular-nums">
+                            {formatPlDate(selectedBar.start)} –{" "}
+                            {formatPlDate(selectedBar.end)}{" "}
+                            <span className="font-medium text-slate-500">
+                              ({selectedBar.spanDays} dn.)
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                            Status etapu
+                          </div>
+                          <div className="mt-1">
+                            {statusMeta ? (
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                              >
+                                <span
+                                  className="size-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: statusMeta.color }}
+                                />
+                                {statusMeta.label}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                                Zaplanowany
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </main>

@@ -1246,6 +1246,47 @@ export default defineSchema({
     .index("by_client", ["clientId"])
     .index("by_token", ["token"]),
 
+  // Globalny słownik etapów harmonogramu (Kompletacja, Montaż + etapy niestandardowe)
+  scheduleStages: defineTable({
+    key: v.string(),
+    label: v.string(),
+    color: v.string(),
+    defaultDays: v.number(),
+    clientAllowed: v.boolean(),
+    defaultClientVisible: v.boolean(),
+    isCore: v.boolean(),
+    sortOrder: v.number(),
+    isArchived: v.optional(v.boolean()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_sort_order", ["sortOrder"]),
+
+  // Wystąpienia etapów niestandardowych oraz nadpisania widoczności, statusu i notatki per zlecenie
+  orderScheduleStages: defineTable({
+    orderId: v.id("orders"),
+    stageKey: v.string(),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
+    visibleToClient: v.optional(v.boolean()),
+    stageStatus: v.optional(
+      v.union(
+        v.literal("planned"),
+        v.literal("in_progress"),
+        v.literal("completed"),
+        v.literal("delayed"),
+        v.literal("on_hold"),
+      ),
+    ),
+    internalNote: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_order", ["orderId"])
+    .index("by_order_and_stage_key", ["orderId", "stageKey"])
+    .index("by_stage_key", ["stageKey"]),
+
   // ── Moduł Nowego Konfiguratora CAD i Ofert ──
   // Kategorie konstrukcji CAD (np. Systemy szklane, Stolarka aluminiowa)
   constructionCategories: defineTable({

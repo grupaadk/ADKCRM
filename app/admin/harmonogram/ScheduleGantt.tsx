@@ -8,6 +8,17 @@ import type { Id } from "@/convex/_generated/dataModel";
 import toast from "react-hot-toast";
 import StageTasksDrawer from "@/components/StageTasksDrawer";
 import ShareClientScheduleModal from "@/components/ShareClientScheduleModal";
+import ManageScheduleStagesModal from "@/components/ManageScheduleStagesModal";
+import StageDetailsBottomModal from "@/components/StageDetailsBottomModal";
+import {
+  CORE_SCHEDULE_STAGES,
+  getStageStatusMeta,
+  isCoreStageKey,
+  isStageVisibleToClient,
+  type CoreStageKey,
+  type ScheduleStageDef,
+  type ScheduleStageStatus,
+} from "@/lib/scheduleStages";
 import {
   ArrowLeft,
   Calendar,
@@ -18,13 +29,18 @@ import {
   ChevronRight,
   Diamond,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Layers,
   ListChecks,
+  Lock,
   Maximize2,
   Minimize2,
   Plus,
   Search,
   Share2,
   Star,
+  StickyNote,
   Trash2,
   Tv,
   Users,
@@ -34,10 +50,10 @@ import {
 const MS_PER_DAY = 86_400_000;
 const LEFT_PANEL_WIDTH = 260;
 
-type StageKey = "kitting" | "installation";
+type StageKey = string;
 type ZoomLevel = "day" | "week" | "month";
 
-const STAGE_ORDER: Record<StageKey, number> = {
+const STAGE_ORDER: Record<CoreStageKey, number> = {
   kitting: 0,
   installation: 1,
 };
@@ -48,42 +64,14 @@ const ZOOM_DAY_WIDTH: Record<ZoomLevel, number> = {
   month: 18,
 };
 
-const STAGES: Array<{
-  key: StageKey;
-  label: string;
-  color: string;
-  bg: string;
-  border: string;
-  startField: "completionStartDate" | "installationPhaseStartDate";
-  endField: "completionEndDate" | "installationPhaseEndDate";
-}> = [
-  {
-    key: "kitting",
-    label: "Kompletacja",
-    color: "#0284c7",
-    bg: "rgba(2, 132, 199, 0.14)",
-    border: "rgba(2, 132, 199, 0.45)",
-    startField: "completionStartDate",
-    endField: "completionEndDate",
-  },
-  {
-    key: "installation",
-    label: "Montaż",
-    color: "#059669",
-    bg: "rgba(5, 150, 105, 0.14)",
-    border: "rgba(5, 150, 105, 0.45)",
-    startField: "installationPhaseStartDate",
-    endField: "installationPhaseEndDate",
-  },
-];
-
-const STAGE_BY_KEY = STAGES.reduce(
-  (acc, s) => {
-    acc[s.key] = s;
-    return acc;
-  },
-  {} as Record<StageKey, (typeof STAGES)[number]>,
-);
+interface OrderScheduleStageEntry {
+  stageKey: string;
+  startDate?: number;
+  endDate?: number;
+  visibleToClient?: boolean;
+  stageStatus?: ScheduleStageStatus;
+  internalNote?: string;
+}
 
 interface ScheduleOrder {
   _id: Id<"orders">;
@@ -92,7 +80,7 @@ interface ScheduleOrder {
   orderNumber?: string;
   status: string;
   statusLabel: string;
-  stageKey: StageKey;
+  stageKey: CoreStageKey;
   clientId: Id<"clients">;
   clientName: string;
   investmentCity?: string;
@@ -107,12 +95,44 @@ interface ScheduleOrder {
   installationPhaseEndDate?: number;
   profit?: number;
   workDays?: number;
-  stageProgress?: Record<StageKey, { done: number; total: number }>;
+  stageProgress?: Record<CoreStageKey, { done: number; total: number }>;
   assignees?: Array<{
     id: Id<"users">;
     name: string | null;
     color?: string;
   }>;
+  scheduleStages?: OrderScheduleStageEntry[];
+}
+
+function getOrderStageDates(
+  order: ScheduleOrder,
+  stageKey: string,
+): { start?: number; end?: number } {
+  if (stageKey === "kitting") {
+    return { start: order.completionStartDate, end: order.completionEndDate };
+  }
+  if (stageKey === "installation") {
+    return {
+      start: order.installationPhaseStartDate,
+      end: order.installationPhaseEndDate,
+    };
+  }
+  const entry = order.scheduleStages?.find((s) => s.stageKey === stageKey);
+  return { start: entry?.startDate, end: entry?.endDate };
+}
+
+function getOrderStageEntry(
+  order: ScheduleOrder,
+  stageKey: string,
+): OrderScheduleStageEntry | undefined {
+  return order.scheduleStages?.find((s) => s.stageKey === stageKey);
+}
+
+function getOrderStageVisibilityOverride(
+  order: ScheduleOrder,
+  stageKey: string,
+): boolean | undefined {
+  return getOrderStageEntry(order, stageKey)?.visibleToClient;
 }
 
 interface DragState {
@@ -231,7 +251,29 @@ export default function ScheduleGantt({
   tvMode?: boolean;
 } = {}) {
   const orders = useQuery(api.orders.listForSchedule) as ScheduleOrder[] | undefined;
+  const stageDefsQuery = useQuery(api.stageChecklists.listScheduleStages, {});
+  const allStages = useMemo<ScheduleStageDef[]>(
+    () => stageDefsQuery ?? [...CORE_SCHEDULE_STAGES],
+    [stageDefsQuery],
+  );
+  const stageByKey = useMemo(() => {
+    const map: Record<string, ScheduleStageDef> = {};
+    for (const st of allStages) {
+      map[st.key] = st;
+    }
+    return map;
+  }, [allStages]);
   const updateOrder = useMutation(api.orders.update);
+  const upsertOrderStage = useMutation(
+    api.stageChecklists.upsertOrderScheduleStage,
+  );
+  const setOrderStageVisibility = useMutation(
+    api.stageChecklists.setOrderScheduleStageVisibility,
+  );
+  const removeOrderStage = useMutation(
+    api.stageChecklists.removeOrderScheduleStage,
+  );
+  const [showStagesModal, setShowStagesModal] = useState(false);
   const sharedClientIds = useQuery(
     api.clients.listActiveScheduleShareClientIds,
     tvMode ? "skip" : {},
@@ -320,16 +362,20 @@ export default function ScheduleGantt({
   );
   const [selectedStageTarget, setSelectedStageTarget] = useState<{
     order: ScheduleOrder;
-    stageKey: StageKey;
+    stageKey: CoreStageKey;
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [bottomModalTarget, setBottomModalTarget] = useState<{
+    orderId: Id<"orders">;
+    stageKey: string;
+  } | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [pendingDates, setPendingDates] = useState<
     Record<string, { start: number; end: number }>
   >({});
   const [hoveredBar, setHoveredBar] = useState<{
     order: ScheduleOrder;
-    stage: (typeof STAGES)[number];
+    stage: ScheduleStageDef;
     start: number;
     end?: number;
     x: number;
@@ -342,13 +388,13 @@ export default function ScheduleGantt({
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     order: ScheduleOrder;
-    stage: (typeof STAGES)[number];
+    stage: ScheduleStageDef;
     x: number;
     y: number;
   } | null>(null);
   const [addStageMenu, setAddStageMenu] = useState<{
     order: ScheduleOrder;
-    stages: Array<(typeof STAGES)[number]>;
+    stages: ScheduleStageDef[];
     x: number;
     y: number;
   } | null>(null);
@@ -473,22 +519,64 @@ export default function ScheduleGantt({
   }, [contextMenu, addStageMenu, userFilterMenu, teamFilterMenu, ratingFilterMenu]);
 
   const handleDeleteStageBar = useCallback(
-    async (order: ScheduleOrder, stage: (typeof STAGES)[number]) => {
+    async (order: ScheduleOrder, stage: ScheduleStageDef) => {
       setContextMenu(null);
       setHoveredBar(null);
       try {
-        await updateOrder({
-          orderId: order._id,
-          [stage.startField]: null,
-          [stage.endField]: null,
-        });
+        if (stage.key === "kitting") {
+          await updateOrder({
+            orderId: order._id,
+            completionStartDate: null,
+            completionEndDate: null,
+          });
+        } else if (stage.key === "installation") {
+          await updateOrder({
+            orderId: order._id,
+            installationPhaseStartDate: null,
+            installationPhaseEndDate: null,
+          });
+        } else {
+          await removeOrderStage({
+            orderId: order._id,
+            stageKey: stage.key,
+          });
+        }
         toast.success(`Usunięto termin etapu: ${stage.label}`);
       } catch (err) {
         console.error(err);
         toast.error("Nie udało się usunąć terminu etapu.");
       }
     },
-    [updateOrder],
+    [updateOrder, removeOrderStage],
+  );
+
+  const handleToggleStageClientVisibility = useCallback(
+    async (
+      order: ScheduleOrder,
+      stage: ScheduleStageDef,
+      nextVisible: boolean,
+    ) => {
+      setContextMenu(null);
+      try {
+        await setOrderStageVisibility({
+          orderId: order._id,
+          stageKey: stage.key,
+          visibleToClient: nextVisible,
+        });
+        toast.success(
+          nextVisible
+            ? `Etap „${stage.label}” jest teraz widoczny w linku klienta.`
+            : `Ukryto etap „${stage.label}” w linku klienta.`,
+        );
+      } catch (err: unknown) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Nie udało się zmienić widoczności etapu.",
+        );
+      }
+    },
+    [setOrderStageVisibility],
   );
 
   const currentSelectedOrder = useMemo(() => {
@@ -607,10 +695,8 @@ export default function ScheduleGantt({
     const q = searchTerm.trim().toLowerCase();
     return orders.filter((o) => {
       if (stageFilter !== "all") {
-        const stageMeta = STAGE_BY_KEY[stageFilter];
-        const hasStageBar = Boolean(
-          o[stageMeta.startField] || o[stageMeta.endField],
-        );
+        const dates = getOrderStageDates(o, stageFilter);
+        const hasStageBar = Boolean(dates.start || dates.end);
         if (!hasStageBar && o.stageKey !== stageFilter) return false;
       }
       if (selectedTeamIds.length > 0) {
@@ -727,13 +813,11 @@ export default function ScheduleGantt({
 
       if (wasClick) {
         setDragState(null);
-        const clickedOrder = orders?.find((o) => o._id === curr.orderId);
-        if (clickedOrder) {
-          setSelectedStageTarget({
-            order: clickedOrder,
+        if (!tvMode) {
+          setBottomModalTarget({
+            orderId: curr.orderId,
             stageKey: curr.stageKey,
           });
-          setIsDrawerOpen(true);
         }
         return;
       }
@@ -750,16 +834,31 @@ export default function ScheduleGantt({
       }));
       setDragState(null);
 
-      const stage = STAGE_BY_KEY[curr.stageKey];
+      const stage = stageByKey[curr.stageKey];
       const nextSpanDays = Math.max(1, diffDays(curr.previewStart, curr.previewEnd) + 1);
       try {
-        await updateOrder({
-          orderId: curr.orderId,
-          [stage.startField]: curr.previewStart,
-          [stage.endField]: curr.previewEnd,
-          ...(curr.stageKey === "installation" ? { workDays: nextSpanDays } : {}),
-        });
-        toast.success(`Zapisano termin: ${stage.label}`);
+        if (curr.stageKey === "kitting") {
+          await updateOrder({
+            orderId: curr.orderId,
+            completionStartDate: curr.previewStart,
+            completionEndDate: curr.previewEnd,
+          });
+        } else if (curr.stageKey === "installation") {
+          await updateOrder({
+            orderId: curr.orderId,
+            installationPhaseStartDate: curr.previewStart,
+            installationPhaseEndDate: curr.previewEnd,
+            workDays: nextSpanDays,
+          });
+        } else {
+          await upsertOrderStage({
+            orderId: curr.orderId,
+            stageKey: curr.stageKey,
+            startDate: curr.previewStart,
+            endDate: curr.previewEnd,
+          });
+        }
+        toast.success(`Zapisano termin: ${stage?.label ?? curr.stageKey}`);
       } catch (err) {
         console.error(err);
         toast.error("Nie udało się zapisać terminu.");
@@ -781,7 +880,7 @@ export default function ScheduleGantt({
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
     };
-  }, [isDragging, dayWidth, updateOrder, orders]);
+  }, [isDragging, dayWidth, updateOrder, upsertOrderStage, orders, stageByKey, tvMode]);
 
   const todayOffsetDays = diffDays(windowStartTs, todayTs);
   const timelineWidth = totalDays * dayWidth;
@@ -797,8 +896,9 @@ export default function ScheduleGantt({
 
   const handlePlaceStageBar = useCallback(
     async (order: ScheduleOrder, stageKey: StageKey, startDayTs: number) => {
-      const stage = STAGE_BY_KEY[stageKey];
-      const defaultDays = stageKey === "kitting" ? 3 : 2;
+      const stage = stageByKey[stageKey];
+      if (!stage) return;
+      const defaultDays = Math.max(1, stage.defaultDays || 2);
       const startTs = normalizeDayStart(startDayTs);
       const endTs = normalizeDayStart(addDays(startTs, defaultDays - 1));
       const pendingKey = `${order._id}-${stageKey}`;
@@ -810,12 +910,27 @@ export default function ScheduleGantt({
       }));
 
       try {
-        await updateOrder({
-          orderId: order._id,
-          [stage.startField]: startTs,
-          [stage.endField]: endTs,
-          ...(stageKey === "installation" ? { workDays: defaultDays } : {}),
-        });
+        if (stageKey === "kitting") {
+          await updateOrder({
+            orderId: order._id,
+            completionStartDate: startTs,
+            completionEndDate: endTs,
+          });
+        } else if (stageKey === "installation") {
+          await updateOrder({
+            orderId: order._id,
+            installationPhaseStartDate: startTs,
+            installationPhaseEndDate: endTs,
+            workDays: defaultDays,
+          });
+        } else {
+          await upsertOrderStage({
+            orderId: order._id,
+            stageKey,
+            startDate: startTs,
+            endDate: endTs,
+          });
+        }
         toast.success(
           `Dodano: ${stage.label} (${formatPlDate(startTs)} – ${formatPlDate(endTs)})`,
         );
@@ -831,39 +946,41 @@ export default function ScheduleGantt({
         });
       }
     },
-    [updateOrder],
+    [updateOrder, upsertOrderStage, stageByKey],
   );
 
   const renderConnectors = (order: ScheduleOrder) => {
     const connectors: React.ReactNode[] = [];
+    const kittingStage = stageByKey.kitting;
+    const instStage = stageByKey.installation;
+    if (!kittingStage || !instStage) return connectors;
 
-    for (let i = 0; i < STAGES.length - 1; i++) {
-      const stageA = STAGES[i];
-      const stageB = STAGES[i + 1];
+    const stageA = kittingStage;
+    const stageB = instStage;
 
-      const isDraggingA =
-        dragState?.orderId === order._id && dragState.stageKey === stageA.key;
-      const pendingA = pendingDates[`${order._id}-${stageA.key}`];
-      const rawStartA = isDraggingA
-        ? dragState.previewStart
-        : (pendingA?.start ?? order[stageA.startField]);
-      const rawEndA = isDraggingA
-        ? dragState.previewEnd
-        : (pendingA?.end ?? order[stageA.endField]);
+    const isDraggingA =
+      dragState?.orderId === order._id && dragState.stageKey === stageA.key;
+    const pendingA = pendingDates[`${order._id}-${stageA.key}`];
+    const datesA = getOrderStageDates(order, stageA.key);
+    const rawStartA = isDraggingA
+      ? dragState.previewStart
+      : (pendingA?.start ?? datesA.start);
+    const rawEndA = isDraggingA
+      ? dragState.previewEnd
+      : (pendingA?.end ?? datesA.end);
 
-      const isDraggingB =
-        dragState?.orderId === order._id && dragState.stageKey === stageB.key;
-      const pendingB = pendingDates[`${order._id}-${stageB.key}`];
-      const rawStartB = isDraggingB
-        ? dragState.previewStart
-        : (pendingB?.start ?? order[stageB.startField]);
-      const rawEndB = isDraggingB
-        ? dragState.previewEnd
-        : (pendingB?.end ?? order[stageB.endField]);
+    const isDraggingB =
+      dragState?.orderId === order._id && dragState.stageKey === stageB.key;
+    const pendingB = pendingDates[`${order._id}-${stageB.key}`];
+    const datesB = getOrderStageDates(order, stageB.key);
+    const rawStartB = isDraggingB
+      ? dragState.previewStart
+      : (pendingB?.start ?? datesB.start);
+    const rawEndB = isDraggingB
+      ? dragState.previewEnd
+      : (pendingB?.end ?? datesB.end);
 
-      if (!rawStartA && !rawEndA) continue;
-      if (!rawStartB && !rawEndB) continue;
-
+    if ((rawStartA || rawEndA) && (rawStartB || rawEndB)) {
       const startNormA = normalizeDayStart(rawStartA ?? rawEndA!);
       const endNormA = normalizeDayStart(rawEndA ?? startNormA);
       const spanDaysA = Math.max(1, diffDays(startNormA, endNormA) + 1);
@@ -928,19 +1045,21 @@ export default function ScheduleGantt({
 
   const renderStageBar = (
     order: ScheduleOrder,
-    stage: (typeof STAGES)[number],
+    stage: ScheduleStageDef,
     currentStageIdx: number,
+    laneIndex = 0,
   ) => {
     const isDraggingThis =
       dragState?.orderId === order._id && dragState.stageKey === stage.key;
     const pending = pendingDates[`${order._id}-${stage.key}`];
+    const stageDates = getOrderStageDates(order, stage.key);
 
     const rawStart = isDraggingThis
       ? dragState.previewStart
-      : (pending?.start ?? order[stage.startField]);
+      : (pending?.start ?? stageDates.start);
     const rawEnd = isDraggingThis
       ? dragState.previewEnd
-      : (pending?.end ?? order[stage.endField]);
+      : (pending?.end ?? stageDates.end);
 
     if (!rawStart && !rawEnd) {
       return null;
@@ -978,9 +1097,10 @@ export default function ScheduleGantt({
       return null;
     }
 
-    const stageIdx = STAGE_ORDER[stage.key];
-    const isDone = stageIdx < currentStageIdx;
-    const isCurrent = stageIdx === currentStageIdx;
+    const isCore = isCoreStageKey(stage.key);
+    const stageIdx = isCoreStageKey(stage.key) ? STAGE_ORDER[stage.key] : -1;
+    const isDone = isCore && stageIdx < currentStageIdx;
+    const isCurrent = isCore && stageIdx === currentStageIdx;
     const barBackground =
       stage.key === "installation"
         ? order.installationTeamId
@@ -988,11 +1108,19 @@ export default function ScheduleGantt({
           : "#64748b"
         : stage.color;
 
-    const progress = order.stageProgress?.[stage.key];
+    const progress = isCoreStageKey(stage.key)
+      ? order.stageProgress?.[stage.key]
+      : undefined;
     const hasChecklist = Boolean(progress && progress.total > 0);
     const progressPct = hasChecklist
       ? Math.round((progress!.done / progress!.total) * 100)
       : 0;
+
+    const stageEntry = getOrderStageEntry(order, stage.key);
+    const visibilityOverride = stageEntry?.visibleToClient;
+    const visibleToClient = isStageVisibleToClient(stage, visibilityOverride);
+    const hasInternalNote = Boolean(stageEntry?.internalNote?.trim());
+    const barTopPx = 8 + laneIndex * 38;
 
     return (
       <React.Fragment key={stage.key}>
@@ -1045,7 +1173,7 @@ export default function ScheduleGantt({
           style={{
             left: leftPx,
             width: widthPx,
-            top: 8,
+            top: barTopPx,
             height: 32,
             background: barBackground,
             borderStyle: hasExplicitEnd ? "solid" : "dashed",
@@ -1101,6 +1229,36 @@ export default function ScheduleGantt({
                 : `${stage.label} • ustaw koniec`}
             </span>
 
+            {!tvMode && (
+              <span
+                className="inline-flex items-center shrink-0 opacity-85"
+                title={
+                  !stage.clientAllowed
+                    ? "Etap wewnętrzny (niedostępny dla klienta)"
+                    : visibleToClient
+                      ? "Widoczny pod linkiem klienta"
+                      : "Ukryty pod linkiem klienta"
+                }
+              >
+                {!stage.clientAllowed ? (
+                  <Lock size={10.5} className="shrink-0" />
+                ) : visibleToClient ? (
+                  <Eye size={10.5} className="shrink-0" />
+                ) : (
+                  <EyeOff size={10.5} className="shrink-0 opacity-75" />
+                )}
+              </span>
+            )}
+
+            {!tvMode && hasInternalNote && (
+              <span
+                className="inline-flex items-center shrink-0 text-amber-200"
+                title="Ten etap ma notatkę wewnętrzną"
+              >
+                <StickyNote size={10.5} className="shrink-0" />
+              </span>
+            )}
+
             {hasChecklist && (
               <span className="text-[9.5px] font-bold px-1.5 py-0.2 bg-black/25 rounded tracking-wide shrink-0 tabular-nums">
                 {progress!.done}/{progress!.total}
@@ -1136,14 +1294,14 @@ export default function ScheduleGantt({
         </div>
 
         {/* Dedicated high-contrast Checklist Progress Bar directly below Gantt bar */}
-        {hasChecklist && (
+        {hasChecklist && isCore && (
           <div
             data-stage-bar="true"
             onClick={(e) => {
               e.stopPropagation();
               setSelectedStageTarget({
                 order,
-                stageKey: stage.key,
+                stageKey: stage.key as CoreStageKey,
               });
               setIsDrawerOpen(true);
             }}
@@ -1177,7 +1335,7 @@ export default function ScheduleGantt({
             style={{
               left: leftPx,
               width: widthPx,
-              top: 44,
+              top: barTopPx + 36,
               height: 6,
               opacity: isDraggingThis ? 0.85 : 1,
             }}
@@ -1229,14 +1387,14 @@ export default function ScheduleGantt({
           </div>
 
           {/* Stage / Status Filter Pills */}
-          <div className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70">
-            <span className="text-slate-400 font-medium px-1">Status:</span>
-            {STAGES.map((st, idx) => {
+          <div className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70 flex-wrap">
+            <span className="text-slate-400 font-medium px-1">Etapy:</span>
+            {allStages.map((st, idx) => {
               const isSelected = stageFilter === st.key;
               const isDimmed = stageFilter !== "all" && !isSelected;
               return (
                 <React.Fragment key={st.key}>
-                  {idx > 0 && <span className="text-slate-300 select-none">➔</span>}
+                  {idx > 0 && <span className="text-slate-300 select-none">•</span>}
                   <button
                     type="button"
                     onClick={() =>
@@ -1270,12 +1428,24 @@ export default function ScheduleGantt({
                 type="button"
                 onClick={() => setStageFilter("all")}
                 className="p-0.5 ml-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
-                title="Pokaż wszystkie statusy"
+                title="Pokaż wszystkie etapy"
               >
                 <X size={11} />
               </button>
             )}
           </div>
+
+          {!tvMode && (
+            <button
+              type="button"
+              onClick={() => setShowStagesModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+              title="Zarządzaj etapami harmonogramu i widocznością dla klienta"
+            >
+              <Layers size={13} />
+              <span>Zarządzaj etapami</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1804,9 +1974,42 @@ export default function ScheduleGantt({
 
                 {filteredOrders.map((order) => {
                   const currentStageIdx = STAGE_ORDER[order.stageKey] ?? 0;
-                  const unscheduledStages = STAGES.filter(
-                    (st) => !order[st.startField] || !order[st.endField],
+                  const unscheduledStages = allStages.filter((st) => {
+                    const dates = getOrderStageDates(order, st.key);
+                    return !dates.start || !dates.end;
+                  });
+                  const visibleStagesForRow = allStages.filter(
+                    (stage) => stageFilter === "all" || stage.key === stageFilter,
                   );
+                  const laneByStageKey = new Map<string, number>();
+                  const laneEndTs: number[] = [];
+                  for (const st of visibleStagesForRow) {
+                    const dates = getOrderStageDates(order, st.key);
+                    const pending = pendingDates[`${order._id}-${st.key}`];
+                    const isDraggingSt =
+                      dragState?.orderId === order._id &&
+                      dragState.stageKey === st.key;
+                    const rawS = isDraggingSt
+                      ? dragState.previewStart
+                      : (pending?.start ?? dates.start);
+                    const rawE = isDraggingSt
+                      ? dragState.previewEnd
+                      : (pending?.end ?? dates.end);
+                    if (!rawS && !rawE) continue;
+                    const sNorm = normalizeDayStart(rawS ?? rawE!);
+                    const eNorm = normalizeDayStart(rawE ?? sNorm);
+                    let assignedLane = laneEndTs.findIndex(
+                      (laneEnd) => laneEnd < sNorm,
+                    );
+                    if (assignedLane === -1) {
+                      assignedLane = laneEndTs.length;
+                      laneEndTs.push(eNorm);
+                    } else {
+                      laneEndTs[assignedLane] = eNorm;
+                    }
+                    laneByStageKey.set(st.key, assignedLane);
+                  }
+                  const rowHeightPx = 58 + Math.max(0, laneEndTs.length - 1) * 38;
                   const assigneeColors = (order.assignees ?? [])
                     .map((a) => a.color)
                     .filter((c): c is string => Boolean(c));
@@ -1956,7 +2159,7 @@ export default function ScheduleGantt({
                                 <Share2 size={12} />
                               </button>
                             )}
-                            {unscheduledStages.length > 0 && (
+                            {!tvMode && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1964,15 +2167,6 @@ export default function ScheduleGantt({
                                   setContextMenu(null);
                                   if (isPlacingThisRow) {
                                     setPlacingStage(null);
-                                    return;
-                                  }
-                                  if (unscheduledStages.length === 1) {
-                                    setAddStageMenu(null);
-                                    setPlacingStage({
-                                      order,
-                                      stageKey: unscheduledStages[0].key,
-                                      hoverDayTs: null,
-                                    });
                                     return;
                                   }
                                   const rect = e.currentTarget.getBoundingClientRect();
@@ -1990,8 +2184,6 @@ export default function ScheduleGantt({
                                 title={
                                   isPlacingThisRow
                                     ? "Anuluj umieszczanie etapu (Esc)"
-                                    : unscheduledStages.length === 1
-                                    ? `Umieść na osi: ${unscheduledStages[0].label}`
                                     : "Dodaj etap na oś czasu"
                                 }
                                 className={`w-6 h-6 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
@@ -2010,7 +2202,7 @@ export default function ScheduleGantt({
                         <div
                           style={{
                             width: timelineWidth,
-                            height: 58,
+                            height: rowHeightPx,
                           }}
                           onPointerDown={(e) => {
                             if (isPlacingThisRow && placingStage) {
@@ -2094,11 +2286,13 @@ export default function ScheduleGantt({
                           {stageFilter === "all" && renderConnectors(order)}
 
                           {/* Milestone bars */}
-                          {STAGES.filter(
-                            (stage) =>
-                              stageFilter === "all" || stage.key === stageFilter,
-                          ).map((stage) =>
-                            renderStageBar(order, stage, currentStageIdx),
+                          {visibleStagesForRow.map((stage) =>
+                            renderStageBar(
+                              order,
+                              stage,
+                              currentStageIdx,
+                              laneByStageKey.get(stage.key) ?? 0,
+                            ),
                           )}
 
                           {/* Ghost preview bar during placement mode */}
@@ -2106,9 +2300,9 @@ export default function ScheduleGantt({
                             placingStage &&
                             placingStage.hoverDayTs !== null &&
                             (() => {
-                              const ghostStage = STAGE_BY_KEY[placingStage.stageKey];
-                              const ghostDays =
-                                placingStage.stageKey === "kitting" ? 3 : 2;
+                              const ghostStage = stageByKey[placingStage.stageKey];
+                              if (!ghostStage) return null;
+                              const ghostDays = Math.max(1, ghostStage.defaultDays || 2);
                               const ghostLeftPx =
                                 diffDays(windowStartTs, placingStage.hoverDayTs) *
                                 dayWidth;
@@ -2231,6 +2425,7 @@ export default function ScheduleGantt({
               );
             })()}
           {(() => {
+            if (!isCoreStageKey(hoveredBar.stage.key)) return null;
             const p = hoveredBar.order.stageProgress?.[hoveredBar.stage.key];
             if (!p || p.total === 0) return null;
             const pct = Math.round((p.done / p.total) * 100);
@@ -2240,72 +2435,181 @@ export default function ScheduleGantt({
               </div>
             );
           })()}
+          {(() => {
+            const entry = getOrderStageEntry(
+              hoveredBar.order,
+              hoveredBar.stage.key,
+            );
+            const statusMeta = getStageStatusMeta(entry?.stageStatus);
+            const ov = entry?.visibleToClient;
+            const vis = isStageVisibleToClient(hoveredBar.stage, ov);
+            return (
+              <>
+                {statusMeta && (
+                  <div className="text-[11px] mt-1 font-medium flex items-center gap-1.5 text-slate-200">
+                    <span
+                      className="size-2 rounded-full shrink-0"
+                      style={{ backgroundColor: statusMeta.color }}
+                    />
+                    <span>Status etapu: {statusMeta.label}</span>
+                  </div>
+                )}
+                {entry?.internalNote && (
+                  <div className="text-[11px] mt-1 text-amber-200/95 flex items-start gap-1 max-w-[260px]">
+                    <StickyNote size={11} className="shrink-0 mt-0.5" />
+                    <span className="line-clamp-2">{entry.internalNote}</span>
+                  </div>
+                )}
+                {!hoveredBar.stage.clientAllowed ? (
+                  <div className="text-[11px] mt-1 text-amber-300 font-medium flex items-center gap-1">
+                    <Lock size={11} className="shrink-0" />
+                    <span>Etap wewnętrzny (niedostępny dla klienta)</span>
+                  </div>
+                ) : (
+                  <div
+                    className={`text-[11px] mt-1 font-medium flex items-center gap-1 ${
+                      vis ? "text-sky-300" : "text-slate-400"
+                    }`}
+                  >
+                    {vis ? (
+                      <Eye size={11} className="shrink-0" />
+                    ) : (
+                      <EyeOff size={11} className="shrink-0" />
+                    )}
+                    <span>
+                      {vis
+                        ? "Widoczny pod linkiem klienta"
+                        : "Ukryty pod linkiem klienta"}
+                    </span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
       {/* Native-style System Context Menu (Right-click on stage bar) */}
-      {contextMenu && (
-        <div
-          ref={contextMenuRef}
-          role="menu"
-          onContextMenu={(e) => e.preventDefault()}
-          style={{
-            left:
-              typeof window !== "undefined"
-                ? Math.min(contextMenu.x, window.innerWidth - 228)
-                : contextMenu.x,
-            top:
-              typeof window !== "undefined"
-                ? Math.min(contextMenu.y, window.innerHeight - 136)
-                : contextMenu.y,
-          }}
-          className="fixed z-50 min-w-[212px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
-        >
-          <div className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400 truncate max-w-[230px]">
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{ background: contextMenu.stage.color }}
-            />
-            <span className="truncate">
-              {contextMenu.order.customText?.trim() || contextMenu.order.name} •{" "}
-              {contextMenu.stage.label}
-            </span>
-          </div>
-
-          <div className="my-1 border-t border-slate-200/80" />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setSelectedStageTarget({
-                order: contextMenu.order,
-                stageKey: contextMenu.stage.key,
-              });
-              setIsDrawerOpen(true);
-              setContextMenu(null);
+      {contextMenu && (() => {
+        const cmOverride = getOrderStageVisibilityOverride(
+          contextMenu.order,
+          contextMenu.stage.key,
+        );
+        const cmVisible = isStageVisibleToClient(contextMenu.stage, cmOverride);
+        const cmIsCore = isCoreStageKey(contextMenu.stage.key);
+        return (
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            onContextMenu={(e) => e.preventDefault()}
+            style={{
+              left:
+                typeof window !== "undefined"
+                  ? Math.min(contextMenu.x, window.innerWidth - 252)
+                  : contextMenu.x,
+              top:
+                typeof window !== "undefined"
+                  ? Math.min(contextMenu.y, window.innerHeight - 190)
+                  : contextMenu.y,
             }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
+            className="fixed z-50 min-w-[236px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
           >
-            <ListChecks size={14} className="text-slate-500 shrink-0" />
-            <span>Otwórz checklistę etapu</span>
-          </button>
+            <div className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400 truncate max-w-[250px]">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: contextMenu.stage.color }}
+              />
+              <span className="truncate">
+                {contextMenu.order.customText?.trim() || contextMenu.order.name} •{" "}
+                {contextMenu.stage.label}
+              </span>
+            </div>
 
-          <div className="my-1 border-t border-slate-200/80" />
+            <div className="my-1 border-t border-slate-200/80" />
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() =>
-              void handleDeleteStageBar(contextMenu.order, contextMenu.stage)
-            }
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100/80 transition-colors cursor-pointer"
-          >
-            <Trash2 size={14} className="shrink-0" />
-            <span>Usuń z osi czasu</span>
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setBottomModalTarget({
+                  orderId: contextMenu.order._id,
+                  stageKey: contextMenu.stage.key,
+                });
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
+            >
+              <StickyNote size={14} className="text-amber-600 shrink-0" />
+              <span>Notatka i status etapu</span>
+            </button>
+
+            {contextMenu.stage.clientAllowed ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void handleToggleStageClientVisibility(
+                    contextMenu.order,
+                    contextMenu.stage,
+                    !cmVisible,
+                  )
+                }
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
+              >
+                {cmVisible ? (
+                  <>
+                    <EyeOff size={14} className="text-slate-500 shrink-0" />
+                    <span>Ukryj pod linkiem klienta</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye size={14} className="text-emerald-600 shrink-0" />
+                    <span>Pokaż pod linkiem klienta</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <div className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] text-amber-700 bg-amber-50/70">
+                <Lock size={13} className="shrink-0" />
+                <span>Etap wewnętrzny (niedostępny dla klienta)</span>
+              </div>
+            )}
+
+            {cmIsCore && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSelectedStageTarget({
+                    order: contextMenu.order,
+                    stageKey: contextMenu.stage.key as CoreStageKey,
+                  });
+                  setIsDrawerOpen(true);
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
+              >
+                <ListChecks size={14} className="text-slate-500 shrink-0" />
+                <span>Otwórz checklistę etapu</span>
+              </button>
+            )}
+
+            <div className="my-1 border-t border-slate-200/80" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                void handleDeleteStageBar(contextMenu.order, contextMenu.stage)
+              }
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100/80 transition-colors cursor-pointer"
+            >
+              <Trash2 size={14} className="shrink-0" />
+              <span>Usuń z osi czasu</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Add Stage Popover Menu (from mini '+' CTA in left column) */}
       {addStageMenu && (
@@ -2315,50 +2619,97 @@ export default function ScheduleGantt({
           style={{
             left:
               typeof window !== "undefined"
-                ? Math.min(addStageMenu.x, window.innerWidth - 216)
+                ? Math.min(addStageMenu.x, window.innerWidth - 260)
                 : addStageMenu.x,
             top:
               typeof window !== "undefined"
-                ? Math.min(addStageMenu.y, window.innerHeight - 130)
+                ? Math.min(addStageMenu.y, window.innerHeight - 240)
                 : addStageMenu.y,
           }}
-          className="fixed z-50 min-w-[200px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
+          className="fixed z-50 min-w-[244px] max-w-[280px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
         >
           <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
             Dodaj etap na oś
           </div>
           <div className="my-1 border-t border-slate-200/80" />
-          {addStageMenu.stages.map((st) => {
-            const defaultDays = st.key === "kitting" ? 3 : 2;
-            return (
-              <button
-                key={st.key}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const targetOrder = addStageMenu.order;
-                  setAddStageMenu(null);
-                  setPlacingStage({
-                    order: targetOrder,
-                    stageKey: st.key,
-                    hoverDayTs: null,
-                  });
-                }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 font-medium">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ background: st.color }}
-                  />
-                  <span>{st.label}</span>
-                </span>
-                <span className="text-[11px] text-slate-400 tabular-nums">
-                  {defaultDays} dni
-                </span>
-              </button>
-            );
-          })}
+          {addStageMenu.stages.length === 0 ? (
+            <div className="px-2.5 py-2 text-[11.5px] text-slate-400">
+              Wszystkie etapy są już na osi tego zlecenia.
+            </div>
+          ) : (
+            <div className="max-h-[240px] overflow-y-auto">
+              {addStageMenu.stages.map((st) => {
+                const defaultDays = Math.max(1, st.defaultDays || 2);
+                return (
+                  <button
+                    key={st.key}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const targetOrder = addStageMenu.order;
+                      setAddStageMenu(null);
+                      setPlacingStage({
+                        order: targetOrder,
+                        stageKey: st.key,
+                        hoverDayTs: null,
+                      });
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 font-medium min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ background: st.color }}
+                      />
+                      <span className="truncate">{st.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        title={
+                          !st.clientAllowed
+                            ? "Wewnętrzny (niedostępny dla klienta)"
+                            : st.defaultClientVisible
+                              ? "Domyślnie widoczny dla klienta"
+                              : "Domyślnie ukryty dla klienta"
+                        }
+                        className={
+                          !st.clientAllowed
+                            ? "text-amber-600"
+                            : st.defaultClientVisible
+                              ? "text-emerald-600"
+                              : "text-slate-400"
+                        }
+                      >
+                        {!st.clientAllowed ? (
+                          <Lock size={11} />
+                        ) : st.defaultClientVisible ? (
+                          <Eye size={11} />
+                        ) : (
+                          <EyeOff size={11} />
+                        )}
+                      </span>
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        {defaultDays} dn.
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="my-1 border-t border-slate-200/80" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setAddStageMenu(null);
+              setShowStagesModal(true);
+            }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#0d9488] hover:bg-teal-50 transition-colors cursor-pointer"
+          >
+            <Layers size={13} className="shrink-0" />
+            <span>Zarządzaj etapami...</span>
+          </button>
         </div>
       )}
 
@@ -2631,7 +2982,7 @@ export default function ScheduleGantt({
       )}
 
       {/* Placement Mode Floating Helper Pill */}
-      {placingStage && (
+      {placingStage && stageByKey[placingStage.stageKey] && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-slate-900/95 text-white text-xs shadow-xl border border-white/10 backdrop-blur-md">
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -2640,9 +2991,10 @@ export default function ScheduleGantt({
                 placingStage.stageKey === "installation"
                   ? placingStage.order.installationTeamId
                     ? (placingStage.order.installationTeamColor ??
-                      STAGE_BY_KEY.installation.color)
+                      stageByKey.installation?.color ??
+                      "#059669")
                     : "#64748b"
-                  : STAGE_BY_KEY[placingStage.stageKey].color,
+                  : stageByKey[placingStage.stageKey].color,
             }}
           />
           <span>
@@ -2652,7 +3004,7 @@ export default function ScheduleGantt({
             </strong>
             , aby umieścić:{" "}
             <strong className="font-semibold">
-              {STAGE_BY_KEY[placingStage.stageKey].label}
+              {stageByKey[placingStage.stageKey].label}
             </strong>
           </span>
           <button
@@ -2672,6 +3024,67 @@ export default function ScheduleGantt({
         order={currentSelectedOrder}
         stageKey={selectedStageTarget?.stageKey ?? null}
       />
+
+      {/* Wysuwany od dołu modal szczegółów etapu (status dla klienta + notatka wewnętrzna) */}
+      {bottomModalTarget &&
+        (() => {
+          const modalOrder = orders?.find(
+            (o) => o._id === bottomModalTarget.orderId,
+          );
+          const modalStage = stageByKey[bottomModalTarget.stageKey];
+          if (!modalOrder || !modalStage) return null;
+          const modalDates = getOrderStageDates(modalOrder, modalStage.key);
+          const modalEntry = getOrderStageEntry(modalOrder, modalStage.key);
+          const modalVisible = isStageVisibleToClient(
+            modalStage,
+            modalEntry?.visibleToClient,
+          );
+          const modalIsCore = isCoreStageKey(modalStage.key);
+          const modalProgress = isCoreStageKey(modalStage.key)
+            ? modalOrder.stageProgress?.[modalStage.key]
+            : undefined;
+          return (
+            <StageDetailsBottomModal
+              orderId={modalOrder._id}
+              orderTitle={modalOrder.customText?.trim() || modalOrder.name}
+              clientName={modalOrder.clientName}
+              stage={modalStage}
+              startDate={modalDates.start}
+              endDate={modalDates.end}
+              visibleToClient={modalVisible}
+              stageStatus={modalEntry?.stageStatus}
+              internalNote={modalEntry?.internalNote}
+              checklistProgress={modalProgress}
+              onToggleClientVisibility={(nextVisible) =>
+                void handleToggleStageClientVisibility(
+                  modalOrder,
+                  modalStage,
+                  nextVisible,
+                )
+              }
+              onOpenChecklist={
+                modalIsCore
+                  ? () => {
+                      setBottomModalTarget(null);
+                      setSelectedStageTarget({
+                        order: modalOrder,
+                        stageKey: modalStage.key as CoreStageKey,
+                      });
+                      setIsDrawerOpen(true);
+                    }
+                  : undefined
+              }
+              onClose={() => setBottomModalTarget(null)}
+            />
+          );
+        })()}
+
+      {/* Modal zarządzania etapami harmonogramu */}
+      {showStagesModal && (
+        <ManageScheduleStagesModal
+          onClose={() => setShowStagesModal(false)}
+        />
+      )}
 
       {/* Modal udostępniania harmonogramu klienta */}
       {sharingClient && (

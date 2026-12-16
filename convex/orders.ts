@@ -141,7 +141,7 @@ export const listForSchedule = query({
       ),
     );
 
-    const [clientsList, teamsList, usersList, checklistsByOrder] = await Promise.all([
+    const [clientsList, teamsList, usersList, checklistsByOrder, orderStagesByOrder] = await Promise.all([
       Promise.all(uniqueClientIds.map((id) => ctx.db.get(id))),
       Promise.all(uniqueTeamIds.map((id) => ctx.db.get(id))),
       Promise.all(uniqueUserIds.map((id) => ctx.db.get(id))),
@@ -151,6 +151,14 @@ export const listForSchedule = query({
             .query("stageChecklists")
             .withIndex("by_order", (q) => q.eq("orderId", o._id))
             .take(200),
+        ),
+      ),
+      Promise.all(
+        orders.map((o) =>
+          ctx.db
+            .query("orderScheduleStages")
+            .withIndex("by_order", (q) => q.eq("orderId", o._id))
+            .take(50),
         ),
       ),
     ]);
@@ -237,6 +245,14 @@ export const listForSchedule = query({
           workDays: order.workDays,
           stageProgress,
           assignees,
+          scheduleStages: (orderStagesByOrder[idx] ?? []).map((entry) => ({
+            stageKey: entry.stageKey,
+            startDate: entry.startDate,
+            endDate: entry.endDate,
+            visibleToClient: entry.visibleToClient,
+            stageStatus: entry.stageStatus,
+            internalNote: entry.internalNote,
+          })),
         };
       })
       .sort((a, b) => {

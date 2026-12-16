@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import toast from "react-hot-toast";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -115,7 +116,9 @@ export default function ShareClientScheduleModal({
       );
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : "Nie udało się zapisać udostępnienia.",
+        err instanceof ConvexError && typeof err.data === "string"
+          ? err.data
+          : "Nie udało się zapisać udostępnienia.",
       );
     } finally {
       setSaving(false);
@@ -163,7 +166,11 @@ export default function ShareClientScheduleModal({
       await setShareActive({ clientId, isActive: !share.isActive });
       toast.success(share.isActive ? "Dostęp klienta został wyłączony." : "Dostęp klienta został włączony.");
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Błąd zmiany statusu.");
+      toast.error(
+        err instanceof ConvexError && typeof err.data === "string"
+          ? err.data
+          : "Błąd zmiany statusu.",
+      );
     }
   };
 

@@ -5,6 +5,10 @@ import { Id } from "./_generated/dataModel";
 import { requireUser, userIdentifier } from "./lib/auth";
 import { normalizePhoneForDb } from "./lib/phone";
 import { resolveStatuses, type StatusDef } from "../lib/statuses";
+import {
+  isStageVisibleToClient,
+  resolveScheduleStages,
+} from "../lib/scheduleStages";
 
 // Lista wszystkich klientów
 export const list = query({
@@ -826,49 +830,151 @@ export const getSharedClientSchedule = query({
     );
     const defMap = new Map(registry.map((d) => [d.key, d]));
 
-    const clientOrders = await ctx.db
-      .query("orders")
-      .withIndex("by_client", (q) => q.eq("clientId", share.clientId))
-      .take(200);
+    const [clientOrders, dbStageDefs] = await Promise.all([
+      ctx.db
+        .query("orders")
+        .withIndex("by_client", (q) => q.eq("clientId", share.clientId))
+        .take(200),
+      ctx.db
+        .query("scheduleStages")
+        .withIndex("by_sort_order")
+        .take(200),
+    ]);
 
-    const scheduleOrders = clientOrders
+    const resolvedStages = resolveScheduleStages(dbStageDefs, {
+      includeArchived: true,
+    });
+
+    const eligibleOrders = clientOrders
       .map((order) => {
         const stageKey = resolveClientScheduleStageKey(order.status, registry);
         if (!stageKey) return null;
-        const statusDef = defMap.get(order.status);
-
-        return {
-          _id: order._id,
-          name: order.name ?? "Zlecenie",
-          customText: order.customText,
-          investmentCity: order.investmentCity ?? client.city ?? "",
-          status: order.status,
-          statusLabel: statusDef?.label ?? order.status,
-          stageKey,
-          completionStartDate: order.completionStartDate,
-          completionEndDate: order.completionEndDate,
-          installationPhaseStartDate: order.installationPhaseStartDate,
-          installationPhaseEndDate: order.installationPhaseEndDate,
-        };
+        return { order, stageKey };
       })
-      .filter((o): o is NonNullable<typeof o> => o !== null);
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const orderStagesList = await Promise.all(
+      eligibleOrders.map(({ order }) =>
+        ctx.db
+          .query("orderScheduleStages")
+          .withIndex("by_order", (q) => q.eq("orderId", order._id))
+          .take(50),
+      ),
+    );
+
+    const legendMap = new Map<
+      string,
+      { key: string; label: string; color: string; sortOrder: number }
+    >();
+
+    const scheduleOrders = eligibleOrders.map(({ order, stageKey }, idx) => {
+      const statusDef = defMap.get(order.status);
+      const entryByKey = new Map(
+        (orderStagesList[idx] ?? []).map((e) => [e.stageKey, e]),
+      );
+
+      const visibleStages: Array<{
+        key: string;
+        label: string;
+        color: string;
+        startDate: number;
+        endDate: number;
+        stageStatus?: "planned" | "in_progress" | "completed" | "delayed" | "on_hold";
+      }> = [];
+
+      let visibleKittingStart: number | undefined;
+      let visibleKittingEnd: number | undefined;
+      let visibleInstStart: number | undefined;
+      let visibleInstEnd: number | undefined;
+
+      for (const stageDef of resolvedStages) {
+        const entry = entryByKey.get(stageDef.key);
+        if (!isStageVisibleToClient(stageDef, entry?.visibleToClient)) {
+          continue;
+        }
+
+        let startDate: number | undefined;
+        let endDate: number | undefined;
+        if (stageDef.key === "kitting") {
+          startDate = order.completionStartDate;
+          endDate = order.completionEndDate ?? order.completionStartDate;
+          if (startDate !== undefined) {
+            visibleKittingStart = startDate;
+            visibleKittingEnd = endDate;
+          }
+        } else if (stageDef.key === "installation") {
+          startDate = order.installationPhaseStartDate;
+          endDate =
+            order.installationPhaseEndDate ?? order.installationPhaseStartDate;
+          if (startDate !== undefined) {
+            visibleInstStart = startDate;
+            visibleInstEnd = endDate;
+          }
+        } else if (entry?.startDate !== undefined) {
+          startDate = entry.startDate;
+          endDate = entry.endDate ?? entry.startDate;
+        }
+
+        if (startDate === undefined || endDate === undefined) {
+          continue;
+        }
+
+        visibleStages.push({
+          key: stageDef.key,
+          label: stageDef.label,
+          color: stageDef.color,
+          startDate,
+          endDate: Math.max(startDate, endDate),
+          stageStatus: entry?.stageStatus,
+        });
+
+        if (!legendMap.has(stageDef.key)) {
+          legendMap.set(stageDef.key, {
+            key: stageDef.key,
+            label: stageDef.label,
+            color: stageDef.color,
+            sortOrder: stageDef.sortOrder,
+          });
+        }
+      }
+
+      return {
+        _id: order._id,
+        name: order.name ?? "Zlecenie",
+        customText: order.customText,
+        investmentCity: order.investmentCity ?? client.city ?? "",
+        status: order.status,
+        statusLabel: statusDef?.label ?? order.status,
+        stageKey,
+        completionStartDate: visibleKittingStart,
+        completionEndDate: visibleKittingEnd,
+        installationPhaseStartDate: visibleInstStart,
+        installationPhaseEndDate: visibleInstEnd,
+        stages: visibleStages,
+      };
+    });
 
     scheduleOrders.sort((a, b) => {
-      const aMin = Math.min(
-        a.completionStartDate ?? Number.POSITIVE_INFINITY,
-        a.installationPhaseStartDate ?? Number.POSITIVE_INFINITY,
+      const aMin = a.stages.reduce(
+        (min, st) => (st.startDate < min ? st.startDate : min),
+        Number.POSITIVE_INFINITY,
       );
-      const bMin = Math.min(
-        b.completionStartDate ?? Number.POSITIVE_INFINITY,
-        b.installationPhaseStartDate ?? Number.POSITIVE_INFINITY,
+      const bMin = b.stages.reduce(
+        (min, st) => (st.startDate < min ? st.startDate : min),
+        Number.POSITIVE_INFINITY,
       );
       if (aMin !== bMin) return aMin - bMin;
       return (a.customText || a.name).localeCompare(b.customText || b.name, "pl");
     });
 
+    const visibleLegend = Array.from(legendMap.values())
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map(({ key, label, color }) => ({ key, label, color }));
+
     return {
       clientName,
       orders: scheduleOrders,
+      visibleLegend,
     };
   },
 });

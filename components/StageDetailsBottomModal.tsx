@@ -1,0 +1,363 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useMutation } from "convex/react";
+import toast from "react-hot-toast";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  SCHEDULE_STAGE_STATUSES,
+  isCoreStageKey,
+  type ScheduleStageDef,
+  type ScheduleStageStatus,
+} from "@/lib/scheduleStages";
+import {
+  Calendar,
+  Check,
+  Eye,
+  EyeOff,
+  ListChecks,
+  Lock,
+  Save,
+  StickyNote,
+  X,
+} from "lucide-react";
+
+function formatPlDate(ts?: number): string {
+  if (!ts) return "—";
+  return new Date(ts).toLocaleDateString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+type StageDetailsBottomModalProps = Readonly<{
+  orderId: Id<"orders">;
+  orderTitle: string;
+  clientName: string;
+  stage: ScheduleStageDef;
+  startDate?: number;
+  endDate?: number;
+  visibleToClient: boolean;
+  stageStatus?: ScheduleStageStatus;
+  internalNote?: string;
+  checklistProgress?: { done: number; total: number };
+  onToggleClientVisibility?: (nextVisible: boolean) => void;
+  onOpenChecklist?: () => void;
+  onClose: () => void;
+}>;
+
+export default function StageDetailsBottomModal({
+  orderId,
+  orderTitle,
+  clientName,
+  stage,
+  startDate,
+  endDate,
+  visibleToClient,
+  stageStatus,
+  internalNote,
+  checklistProgress,
+  onToggleClientVisibility,
+  onOpenChecklist,
+  onClose,
+}: StageDetailsBottomModalProps) {
+  const updateDetails = useMutation(
+    api.stageChecklists.updateOrderScheduleStageDetails,
+  );
+
+  const [noteInput, setNoteInput] = useState(internalNote ?? "");
+  const [savingNote, setSavingNote] = useState(false);
+  const [savingStatus, setSavingStatus] = useState(false);
+
+  // Synchronizuj pole notatki przy zmianie wybranego etapu / zlecenia
+  useEffect(() => {
+    setNoteInput(internalNote ?? "");
+  }, [orderId, stage.key, internalNote]);
+
+  // Zamknięcie klawiszem Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const spanDays =
+    startDate && endDate
+      ? Math.max(1, Math.round((endDate - startDate) / 86_400_000) + 1)
+      : startDate
+        ? 1
+        : null;
+
+  const isNoteDirty = noteInput.trim() !== (internalNote ?? "").trim();
+
+  const handleSelectStatus = async (next: ScheduleStageStatus | null) => {
+    if (savingStatus) return;
+    setSavingStatus(true);
+    try {
+      await updateDetails({
+        orderId,
+        stageKey: stage.key,
+        stageStatus: next,
+      });
+      const label = SCHEDULE_STAGE_STATUSES.find((s) => s.key === next)?.label;
+      toast.success(
+        label
+          ? `Ustawiono status etapu: ${label}`
+          : "Wyczyszczono status etapu.",
+      );
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Nie udało się zapisać statusu.",
+      );
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
+  const handleSaveNote = async () => {
+    if (savingNote) return;
+    setSavingNote(true);
+    try {
+      await updateDetails({
+        orderId,
+        stageKey: stage.key,
+        internalNote: noteInput.trim() ? noteInput.trim() : null,
+      });
+      toast.success("Zapisano notatkę wewnętrzną.");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Nie udało się zapisać notatki.",
+      );
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Szczegóły etapu ${stage.label}`}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl rounded-t-2xl bg-white border-t border-x border-slate-200 shadow-[0_-16px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden animate-in slide-in-from-bottom duration-200"
+      >
+        {/* Drag handle indicator */}
+        <div className="pt-2 pb-1 flex justify-center">
+          <div className="w-10 h-1 rounded-full bg-slate-300" />
+        </div>
+
+        {/* Header */}
+        <div className="px-5 pb-3.5 pt-1 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-2xs"
+                style={{ backgroundColor: stage.color }}
+              >
+                {stage.label}
+              </span>
+              <h2 className="text-sm font-bold text-slate-900 truncate">
+                {orderTitle}
+              </h2>
+              <span className="text-xs text-slate-400 truncate">
+                • {clientName}
+              </span>
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Calendar className="size-3.5 text-slate-400" />
+                {formatPlDate(startDate)} – {formatPlDate(endDate ?? startDate)}
+                {spanDays !== null && (
+                  <span className="text-slate-400">({spanDays} dn.)</span>
+                )}
+              </span>
+
+              {stage.clientAllowed ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleClientVisibility?.(!visibleToClient)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                    visibleToClient
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                      : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70"
+                  }`}
+                  title="Kliknij, aby przełączyć widoczność tego etapu pod linkiem klienta"
+                >
+                  {visibleToClient ? (
+                    <>
+                      <Eye className="size-3" />
+                      Widoczny dla klienta
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="size-3" />
+                      Ukryty dla klienta
+                    </>
+                  )}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  <Lock className="size-3" />
+                  Etap wewnętrzny (niedostępny dla klienta)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isCoreStageKey(stage.key) && onOpenChecklist && (
+              <button
+                type="button"
+                onClick={onOpenChecklist}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                <ListChecks className="size-3.5 text-slate-500" />
+                <span>Checklista</span>
+                {checklistProgress && checklistProgress.total > 0 && (
+                  <span className="px-1.5 py-0.2 rounded bg-slate-200 text-[10.5px] font-bold tabular-nums">
+                    {checklistProgress.done}/{checklistProgress.total}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              title="Zamknij (Esc)"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 space-y-5 max-h-[70vh] overflow-y-auto">
+          {/* Status etapu — widoczny dla klienta */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  Status etapu
+                </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80 text-[10.5px] font-semibold">
+                  <Eye className="size-3" />
+                  Widoczny dla klienta
+                </span>
+              </div>
+              {stageStatus && (
+                <button
+                  type="button"
+                  disabled={savingStatus}
+                  onClick={() => void handleSelectStatus(null)}
+                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 transition cursor-pointer"
+                >
+                  Wyczyść status
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {SCHEDULE_STAGE_STATUSES.map((st) => {
+                const selected = stageStatus === st.key;
+                return (
+                  <button
+                    key={st.key}
+                    type="button"
+                    disabled={savingStatus}
+                    onClick={() => void handleSelectStatus(st.key)}
+                    style={
+                      selected
+                        ? {
+                            backgroundColor: st.color,
+                            borderColor: st.color,
+                            color: "#ffffff",
+                          }
+                        : undefined
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                      selected
+                        ? "shadow-xs"
+                        : `${st.bgClass} ${st.textClass} ${st.borderClass} hover:brightness-95`
+                    }`}
+                  >
+                    {selected ? (
+                      <Check className="size-3.5 shrink-0" />
+                    ) : (
+                      <span
+                        className="size-2 rounded-full shrink-0"
+                        style={{ backgroundColor: st.color }}
+                      />
+                    )}
+                    <span>{st.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Notatka wewnętrzna — niewidoczna dla klienta */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <StickyNote className="size-3.5 text-amber-600" />
+                <span className="text-xs font-bold text-slate-800">
+                  Notatka wewnętrzna
+                </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 text-[10.5px] font-semibold">
+                  <Lock className="size-3" />
+                  Klient jej nie widzi
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Cmd/Ctrl + Enter aby zapisać
+              </span>
+            </div>
+
+            <textarea
+              rows={3}
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSaveNote();
+                }
+              }}
+              placeholder="Wpisz notatkę wewnętrzną dla zespołu dotyczącą tego etapu (np. uwagi produkcyjne, braki materiałowe, ustalenia z ekipą)..."
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-500 focus:outline-none resize-y"
+            />
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+              >
+                Zamknij
+              </button>
+              <button
+                type="button"
+                disabled={savingNote || !isNoteDirty}
+                onClick={() => void handleSaveNote()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-45 transition cursor-pointer shadow-xs"
+              >
+                <Save className="size-3.5" />
+                {savingNote ? "Zapisywanie..." : "Zapisz notatkę"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

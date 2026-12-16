@@ -2,6 +2,7 @@
 
 import { use, useState } from "react";
 import { useQuery, useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import { Lock, Eye, EyeOff, Calendar, AlertCircle } from "lucide-react";
 import ClientScheduleView from "@/components/ClientScheduleView";
@@ -75,9 +76,11 @@ export default function PublicClientSchedulePage({
       window.sessionStorage.setItem(getSessionKey(token), JSON.stringify(nextCreds));
       setCredentials(nextCreds);
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Nieprawidłowy login lub PIN.",
-      );
+      if (err instanceof ConvexError && typeof err.data === "string") {
+        setErrorMsg(err.data);
+      } else {
+        setErrorMsg("Wystąpił błąd podczas logowania. Spróbuj ponownie.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -126,6 +129,7 @@ export default function PublicClientSchedulePage({
       <ClientScheduleView
         clientName={sharedSchedule.clientName}
         orders={sharedSchedule.orders}
+        visibleLegend={sharedSchedule.visibleLegend}
         onLogout={handleLogout}
       />
     );
