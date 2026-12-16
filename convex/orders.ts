@@ -252,6 +252,8 @@ export const listForSchedule = query({
             visibleToClient: entry.visibleToClient,
             stageStatus: entry.stageStatus,
             internalNote: entry.internalNote,
+            completedAt: entry.completedAt,
+            completedBy: entry.completedBy,
           })),
         };
       })

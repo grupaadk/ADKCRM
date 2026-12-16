@@ -14,10 +14,12 @@ import {
 import {
   Calendar,
   Check,
+  CheckCircle2,
   Eye,
   EyeOff,
   ListChecks,
   Lock,
+  RotateCcw,
   Save,
   StickyNote,
   X,
@@ -32,6 +34,17 @@ function formatPlDate(ts?: number): string {
   });
 }
 
+function formatPlDateTime(ts?: number): string {
+  if (!ts) return "";
+  return new Date(ts).toLocaleString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 type StageDetailsBottomModalProps = Readonly<{
   orderId: Id<"orders">;
   orderTitle: string;
@@ -41,6 +54,7 @@ type StageDetailsBottomModalProps = Readonly<{
   endDate?: number;
   visibleToClient: boolean;
   stageStatus?: ScheduleStageStatus;
+  completedAt?: number;
   internalNote?: string;
   checklistProgress?: { done: number; total: number };
   onToggleClientVisibility?: (nextVisible: boolean) => void;
@@ -57,6 +71,7 @@ export default function StageDetailsBottomModal({
   endDate,
   visibleToClient,
   stageStatus,
+  completedAt,
   internalNote,
   checklistProgress,
   onToggleClientVisibility,
@@ -242,6 +257,55 @@ export default function StageDetailsBottomModal({
 
         {/* Body */}
         <div className="p-5 space-y-5 max-h-[70vh] overflow-y-auto">
+          {/* Szybkie potwierdzenie zakończenia etapu */}
+          {stageStatus === "completed" ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="size-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                  <CheckCircle2 className="size-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-emerald-950">
+                    Zakończenie etapu zostało potwierdzone
+                  </div>
+                  {completedAt && (
+                    <div className="text-[11px] text-emerald-700 tabular-nums">
+                      Potwierdzono: {formatPlDateTime(completedAt)}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingStatus}
+                onClick={() => void handleSelectStatus(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-50 transition cursor-pointer shrink-0"
+              >
+                <RotateCcw className="size-3.5" />
+                Cofnij zakończenie
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600">
+                Po ukończeniu prac potwierdź zakończenie etapu — oznaczenie{" "}
+                <strong className="font-semibold text-slate-800">
+                  Zakończony
+                </strong>{" "}
+                pojawi się na etykiecie harmonogramu.
+              </div>
+              <button
+                type="button"
+                disabled={savingStatus}
+                onClick={() => void handleSelectStatus("completed")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer shadow-xs shrink-0"
+              >
+                <CheckCircle2 className="size-4" />
+                Potwierdź zakończenie etapu
+              </button>
+            </div>
+          )}
+
           {/* Status etapu — widoczny dla klienta */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">

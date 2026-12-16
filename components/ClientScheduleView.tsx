@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   LogOut,
@@ -35,6 +36,7 @@ export interface SharedClientOrderStage {
   startDate: number;
   endDate: number;
   stageStatus?: ScheduleStageStatus;
+  completedAt?: number;
 }
 
 export interface SharedClientLegendItem {
@@ -65,6 +67,7 @@ interface SelectedBarInfo {
   stageKey: string;
   stageColor: string;
   stageStatus?: ScheduleStageStatus;
+  completedAt?: number;
   start: number;
   end: number;
   spanDays: number;
@@ -532,6 +535,7 @@ export default function ClientScheduleView({
                         label: st.label,
                         color: st.color,
                         stageStatus: st.stageStatus,
+                        completedAt: st.completedAt,
                         start,
                         end,
                         bg: hexToRgba(st.color, 0.16),
@@ -616,6 +620,7 @@ export default function ClientScheduleView({
                                     stageKey: bar.key,
                                     stageColor: bar.color,
                                     stageStatus: bar.stageStatus,
+                                    completedAt: bar.completedAt,
                                     start: bar.start,
                                     end: bar.end,
                                     spanDays,
@@ -633,13 +638,18 @@ export default function ClientScheduleView({
                                 title={`${bar.label}: ${formatPlDate(bar.start)} – ${formatPlDate(bar.end)} (${spanDays} dn.)${statusMeta ? ` • Status: ${statusMeta.label}` : ""}`}
                                 className="absolute rounded-md border px-2 flex items-center gap-1.5 text-[11px] font-bold truncate z-10 cursor-pointer hover:brightness-95 transition text-left"
                               >
-                                {statusMeta && (
+                                {bar.stageStatus === "completed" ? (
+                                  <CheckCircle2
+                                    className="size-3.5 text-emerald-600 shrink-0"
+                                    aria-label="Zakończony"
+                                  />
+                                ) : statusMeta ? (
                                   <span
                                     className="size-2 rounded-full shrink-0"
                                     style={{ backgroundColor: statusMeta.color }}
                                     title={`Status: ${statusMeta.label}`}
                                   />
-                                )}
+                                ) : null}
                                 <span className="truncate">{bar.label}</span>
                                 {statusMeta && widthPx > 120 && (
                                   <span
@@ -736,15 +746,19 @@ export default function ClientScheduleView({
                           <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
                             Status etapu
                           </div>
-                          <div className="mt-1">
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
                             {statusMeta ? (
                               <span
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                               >
-                                <span
-                                  className="size-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: statusMeta.color }}
-                                />
+                                {selectedBar.stageStatus === "completed" ? (
+                                  <CheckCircle2 className="size-3.5 shrink-0" />
+                                ) : (
+                                  <span
+                                    className="size-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: statusMeta.color }}
+                                  />
+                                )}
                                 {statusMeta.label}
                               </span>
                             ) : (
@@ -752,6 +766,12 @@ export default function ClientScheduleView({
                                 Zaplanowany
                               </span>
                             )}
+                            {selectedBar.stageStatus === "completed" &&
+                              selectedBar.completedAt && (
+                                <span className="text-[11px] font-medium text-emerald-700 tabular-nums">
+                                  ({formatPlDate(selectedBar.completedAt)})
+                                </span>
+                              )}
                           </div>
                         </div>
                       </div>

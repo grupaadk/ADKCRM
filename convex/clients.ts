@@ -880,6 +880,7 @@ export const getSharedClientSchedule = query({
         startDate: number;
         endDate: number;
         stageStatus?: "planned" | "in_progress" | "completed" | "delayed" | "on_hold";
+        completedAt?: number;
       }> = [];
 
       let visibleKittingStart: number | undefined;
@@ -926,6 +927,7 @@ export const getSharedClientSchedule = query({
           startDate,
           endDate: Math.max(startDate, endDate),
           stageStatus: entry?.stageStatus,
+          completedAt: entry?.completedAt,
         });
 
         if (!legendMap.has(stageDef.key)) {

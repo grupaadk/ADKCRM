@@ -1280,6 +1280,8 @@ export default defineSchema({
       ),
     ),
     internalNote: v.optional(v.string()),
+    completedAt: v.optional(v.number()),
+    completedBy: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

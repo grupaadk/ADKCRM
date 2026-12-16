@@ -527,7 +527,7 @@ export const updateOrderScheduleStageDetails = mutation({
     internalNote: v.optional(v.union(v.string(), v.null())),
   },
   handler: async (ctx, args) => {
-    await requireUser(ctx);
+    const user = await requireUser(ctx);
 
     const order = await ctx.db.get(args.orderId);
     if (!order) {
@@ -570,13 +570,27 @@ export const updateOrderScheduleStageDetails = mutation({
           ? undefined
           : args.stageStatus;
 
+    let nextCompletedAt = existing?.completedAt;
+    let nextCompletedBy = existing?.completedBy;
+    if (args.stageStatus !== undefined) {
+      if (nextStatus === "completed") {
+        nextCompletedAt = existing?.completedAt ?? now;
+        nextCompletedBy = existing?.completedBy ?? userIdentifier(user);
+      } else {
+        nextCompletedAt = undefined;
+        nextCompletedBy = undefined;
+      }
+    }
+
     if (existing) {
       await ctx.db.patch(existing._id, {
         stageStatus: nextStatus,
         internalNote: nextNote,
+        completedAt: nextCompletedAt,
+        completedBy: nextCompletedBy,
         updatedAt: now,
       });
-      return { ok: true };
+      return { ok: true, completedAt: nextCompletedAt };
     }
 
     await ctx.db.insert("orderScheduleStages", {
@@ -584,9 +598,11 @@ export const updateOrderScheduleStageDetails = mutation({
       stageKey: args.stageKey,
       stageStatus: nextStatus,
       internalNote: nextNote,
+      completedAt: nextCompletedAt,
+      completedBy: nextCompletedBy,
       createdAt: now,
       updatedAt: now,
     });
-    return { ok: true };
+    return { ok: true, completedAt: nextCompletedAt };
   },
 });

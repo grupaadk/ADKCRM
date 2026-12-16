@@ -24,6 +24,7 @@ import {
   Calendar,
   CalendarRange,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -37,6 +38,7 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Star,
@@ -71,6 +73,8 @@ interface OrderScheduleStageEntry {
   visibleToClient?: boolean;
   stageStatus?: ScheduleStageStatus;
   internalNote?: string;
+  completedAt?: number;
+  completedBy?: string;
 }
 
 interface ScheduleOrder {
@@ -126,13 +130,6 @@ function getOrderStageEntry(
   stageKey: string,
 ): OrderScheduleStageEntry | undefined {
   return order.scheduleStages?.find((s) => s.stageKey === stageKey);
-}
-
-function getOrderStageVisibilityOverride(
-  order: ScheduleOrder,
-  stageKey: string,
-): boolean | undefined {
-  return getOrderStageEntry(order, stageKey)?.visibleToClient;
 }
 
 interface DragState {
@@ -272,6 +269,9 @@ export default function ScheduleGantt({
   );
   const removeOrderStage = useMutation(
     api.stageChecklists.removeOrderScheduleStage,
+  );
+  const updateOrderStageDetails = useMutation(
+    api.stageChecklists.updateOrderScheduleStageDetails,
   );
   const [showStagesModal, setShowStagesModal] = useState(false);
   const sharedClientIds = useQuery(
@@ -577,6 +577,35 @@ export default function ScheduleGantt({
       }
     },
     [setOrderStageVisibility],
+  );
+
+  const handleToggleStageCompletion = useCallback(
+    async (
+      order: ScheduleOrder,
+      stage: ScheduleStageDef,
+      nextCompleted: boolean,
+    ) => {
+      setContextMenu(null);
+      try {
+        await updateOrderStageDetails({
+          orderId: order._id,
+          stageKey: stage.key,
+          stageStatus: nextCompleted ? "completed" : null,
+        });
+        toast.success(
+          nextCompleted
+            ? `Potwierdzono zakończenie etapu: ${stage.label}`
+            : `Cofnięto zakończenie etapu: ${stage.label}`,
+        );
+      } catch (err: unknown) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Nie udało się zaktualizować statusu etapu.",
+        );
+      }
+    },
+    [updateOrderStageDetails],
   );
 
   const currentSelectedOrder = useMemo(() => {
@@ -1120,6 +1149,7 @@ export default function ScheduleGantt({
     const visibilityOverride = stageEntry?.visibleToClient;
     const visibleToClient = isStageVisibleToClient(stage, visibilityOverride);
     const hasInternalNote = Boolean(stageEntry?.internalNote?.trim());
+    const isStageCompleted = stageEntry?.stageStatus === "completed";
     const barTopPx = 8 + laneIndex * 38;
 
     return (
@@ -1185,7 +1215,13 @@ export default function ScheduleGantt({
             isDraggingThis
               ? "transition-none z-20 shadow-lg"
               : "transition-[left,width,box-shadow,opacity] duration-150 ease-out"
-          } ${isCurrent ? "ring-2 ring-white/90 shadow-md" : ""}`}
+          } ${
+            isStageCompleted
+              ? "ring-2 ring-emerald-300 shadow-md"
+              : isCurrent
+                ? "ring-2 ring-white/90 shadow-md"
+                : ""
+          }`}
         >
           {/* Left resize handle */}
           <div
@@ -1215,7 +1251,12 @@ export default function ScheduleGantt({
 
           {/* Milestone Icon and Label */}
           <div className="flex items-center gap-1.5 truncate pointer-events-none px-3 font-medium">
-            {isDone ? (
+            {isStageCompleted ? (
+              <CheckCircle2
+                size={13}
+                className="shrink-0 text-emerald-200 fill-emerald-600/80"
+              />
+            ) : isDone ? (
               <Check size={12} className="stroke-[3] shrink-0 text-white/90" />
             ) : isCurrent ? (
               <span className="w-2 h-2 rounded-full bg-white shrink-0 animate-pulse shadow-sm" />
@@ -1228,6 +1269,12 @@ export default function ScheduleGantt({
                 ? `${stage.label} (${spanDays}d)`
                 : `${stage.label} • ustaw koniec`}
             </span>
+
+            {isStageCompleted && widthPx > 140 && (
+              <span className="text-[9.5px] font-bold px-1.5 py-0.2 bg-emerald-950/35 text-emerald-100 rounded tracking-wide shrink-0">
+                Zakończony
+              </span>
+            )}
 
             {!tvMode && (
               <span
@@ -2451,7 +2498,12 @@ export default function ScheduleGantt({
                       className="size-2 rounded-full shrink-0"
                       style={{ backgroundColor: statusMeta.color }}
                     />
-                    <span>Status etapu: {statusMeta.label}</span>
+                    <span>
+                      Status etapu: {statusMeta.label}
+                      {entry?.stageStatus === "completed" && entry.completedAt
+                        ? ` (${formatPlDate(entry.completedAt)})`
+                        : ""}
+                    </span>
                   </div>
                 )}
                 {entry?.internalNote && (
@@ -2491,11 +2543,15 @@ export default function ScheduleGantt({
 
       {/* Native-style System Context Menu (Right-click on stage bar) */}
       {contextMenu && (() => {
-        const cmOverride = getOrderStageVisibilityOverride(
+        const cmEntry = getOrderStageEntry(
           contextMenu.order,
           contextMenu.stage.key,
         );
-        const cmVisible = isStageVisibleToClient(contextMenu.stage, cmOverride);
+        const cmVisible = isStageVisibleToClient(
+          contextMenu.stage,
+          cmEntry?.visibleToClient,
+        );
+        const cmIsCompleted = cmEntry?.stageStatus === "completed";
         const cmIsCore = isCoreStageKey(contextMenu.stage.key);
         return (
           <div
@@ -2505,14 +2561,14 @@ export default function ScheduleGantt({
             style={{
               left:
                 typeof window !== "undefined"
-                  ? Math.min(contextMenu.x, window.innerWidth - 252)
+                  ? Math.min(contextMenu.x, window.innerWidth - 260)
                   : contextMenu.x,
               top:
                 typeof window !== "undefined"
-                  ? Math.min(contextMenu.y, window.innerHeight - 190)
+                  ? Math.min(contextMenu.y, window.innerHeight - 230)
                   : contextMenu.y,
             }}
-            className="fixed z-50 min-w-[236px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
+            className="fixed z-50 min-w-[244px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1 text-[12.5px] text-slate-700 select-none"
           >
             <div className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400 truncate max-w-[250px]">
               <span
@@ -2526,6 +2582,35 @@ export default function ScheduleGantt({
             </div>
 
             <div className="my-1 border-t border-slate-200/80" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                void handleToggleStageCompletion(
+                  contextMenu.order,
+                  contextMenu.stage,
+                  !cmIsCompleted,
+                )
+              }
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left font-medium transition-colors cursor-pointer ${
+                cmIsCompleted
+                  ? "text-slate-600 hover:bg-slate-100"
+                  : "text-emerald-700 hover:bg-emerald-50"
+              }`}
+            >
+              {cmIsCompleted ? (
+                <>
+                  <RotateCcw size={14} className="shrink-0" />
+                  <span>Cofnij zakończenie etapu</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={14} className="shrink-0" />
+                  <span>Potwierdź zakończenie etapu</span>
+                </>
+              )}
+            </button>
 
             <button
               type="button"
@@ -3053,6 +3138,7 @@ export default function ScheduleGantt({
               endDate={modalDates.end}
               visibleToClient={modalVisible}
               stageStatus={modalEntry?.stageStatus}
+              completedAt={modalEntry?.completedAt}
               internalNote={modalEntry?.internalNote}
               checklistProgress={modalProgress}
               onToggleClientVisibility={(nextVisible) =>

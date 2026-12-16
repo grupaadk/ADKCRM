@@ -289,7 +289,40 @@ describe("Konfigurowalne etapy harmonogramu i widoczność dla klienta", () => {
     expect(clientStage.stageStatus).toBe("in_progress");
     expect("internalNote" in clientStage).toBe(false);
 
-    // Wyczyszczenie statusu i notatki
+    // Potwierdzenie zakończenia etapu zapisuje completedAt i completedBy
+    const confirmRes = await asStaff.mutation(
+      api.stageChecklists.updateOrderScheduleStageDetails,
+      {
+        orderId,
+        stageKey: "kitting",
+        stageStatus: "completed",
+      },
+    );
+    expect(typeof confirmRes.completedAt).toBe("number");
+
+    const adminCompleted = (await asStaff.query(api.orders.listForSchedule, {}))
+      .find((o) => o._id === orderId)
+      ?.scheduleStages.find((s) => s.stageKey === "kitting");
+    expect(adminCompleted?.stageStatus).toBe("completed");
+    expect(typeof adminCompleted?.completedAt).toBe("number");
+    expect(adminCompleted?.completedBy).toBe("opiekun@adkokna.pl");
+
+    // Klient widzi stageStatus + completedAt, ale nigdy completedBy ani internalNote
+    const clientCompletedSchedule = await t.query(
+      api.clients.getSharedClientSchedule,
+      {
+        token: share.token,
+        login: "kowalska",
+        pin: "5678",
+      },
+    );
+    const clientCompletedStage = clientCompletedSchedule!.orders[0].stages[0];
+    expect(clientCompletedStage.stageStatus).toBe("completed");
+    expect(typeof clientCompletedStage.completedAt).toBe("number");
+    expect("completedBy" in clientCompletedStage).toBe(false);
+    expect("internalNote" in clientCompletedStage).toBe(false);
+
+    // Wyczyszczenie (cofnięcie) statusu i notatki czyści także completedAt i completedBy
     await asStaff.mutation(
       api.stageChecklists.updateOrderScheduleStageDetails,
       {
@@ -306,5 +339,7 @@ describe("Konfigurowalne etapy harmonogramu i widoczność dla klienta", () => {
       ?.scheduleStages.find((s) => s.stageKey === "kitting");
     expect(adminEntryAfter?.stageStatus).toBeUndefined();
     expect(adminEntryAfter?.internalNote).toBeUndefined();
+    expect(adminEntryAfter?.completedAt).toBeUndefined();
+    expect(adminEntryAfter?.completedBy).toBeUndefined();
   });
 });
