@@ -79,6 +79,32 @@ export const reorderColumns = mutation({
   },
 });
 
+export const createDefaultColumns = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireUser(ctx);
+    const existing = await ctx.db
+      .query("itKanbanColumns")
+      .withIndex("by_order")
+      .collect();
+    if (existing.length > 0) {
+      return existing.map((c) => c._id);
+    }
+
+    const defaults = [
+      { title: "Do zrobienia", color: "#94a3b8", order: 0 },
+      { title: "W trakcie", color: "#3b82f6", order: 1 },
+      { title: "Gotowe", color: "#22c55e", order: 2 },
+    ];
+    const ids = [];
+    for (const col of defaults) {
+      const id = await ctx.db.insert("itKanbanColumns", col);
+      ids.push(id);
+    }
+    return ids;
+  },
+});
+
 export const createTask = mutation({
   args: {
     columnId: v.id("itKanbanColumns"),
@@ -93,7 +119,7 @@ export const createTask = mutation({
     const existing = await ctx.db.query("itKanbanTasks").withIndex("by_column", (q) => q.eq("columnId", args.columnId)).collect();
     const position = existing.length > 0 ? Math.max(...existing.map((t) => t.position)) + 1 : 0;
 
-    await ctx.db.insert("itKanbanTasks", {
+    return await ctx.db.insert("itKanbanTasks", {
       columnId: args.columnId,
       sprintId: args.sprintId,
       title: args.title,
@@ -109,6 +135,7 @@ export const createTask = mutation({
 export const updateTask = mutation({
   args: {
     id: v.id("itKanbanTasks"),
+    columnId: v.optional(v.id("itKanbanColumns")),
     title: v.optional(v.string()),
     description: v.optional(v.string()),
     priority: v.optional(v.union(v.literal("low"), v.literal("normal"), v.literal("high"))),
@@ -156,6 +183,30 @@ export const moveTask = mutation({
   },
 });
 
+export const moveTaskToSprint = mutation({
+  args: {
+    id: v.id("itKanbanTasks"),
+    sprintId: v.union(v.id("itKanbanSprints"), v.null()),
+    position: v.number(),
+    otherUpdates: v.optional(
+      v.array(v.object({ id: v.id("itKanbanTasks"), position: v.number() })),
+    ),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    await ctx.db.patch(args.id, {
+      sprintId: args.sprintId === null ? undefined : args.sprintId,
+      position: args.position,
+    });
+
+    if (args.otherUpdates) {
+      for (const update of args.otherUpdates) {
+        await ctx.db.patch(update.id, { position: update.position });
+      }
+    }
+  },
+});
+
 // --- SPRINTS ---
 
 export const getSprints = query({
@@ -169,13 +220,39 @@ export const getSprints = query({
 export const createSprint = mutation({
   args: {
     name: v.string(),
+    goal: v.optional(v.string()),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     await requireUser(ctx);
-    await ctx.db.insert("itKanbanSprints", {
+    return await ctx.db.insert("itKanbanSprints", {
       name: args.name,
+      goal: args.goal,
+      startDate: args.startDate,
+      endDate: args.endDate,
       status: "planned",
     });
+  },
+});
+
+export const updateSprint = mutation({
+  args: {
+    id: v.id("itKanbanSprints"),
+    name: v.optional(v.string()),
+    goal: v.optional(v.union(v.string(), v.null())),
+    startDate: v.optional(v.union(v.number(), v.null())),
+    endDate: v.optional(v.union(v.number(), v.null())),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const { id, goal, startDate, endDate, name } = args;
+    const patch: Record<string, unknown> = {};
+    if (name !== undefined) patch.name = name;
+    if (goal !== undefined) patch.goal = goal === null ? undefined : goal;
+    if (startDate !== undefined) patch.startDate = startDate === null ? undefined : startDate;
+    if (endDate !== undefined) patch.endDate = endDate === null ? undefined : endDate;
+    await ctx.db.patch(id, patch);
   },
 });
 
@@ -183,25 +260,46 @@ export const updateSprintStatus = mutation({
   args: {
     id: v.id("itKanbanSprints"),
     status: v.union(v.literal("planned"), v.literal("active"), v.literal("completed")),
+    name: v.optional(v.string()),
+    goal: v.optional(v.union(v.string(), v.null())),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
+    moveIncompleteToSprintId: v.optional(v.union(v.id("itKanbanSprints"), v.null())),
   },
   handler: async (ctx, args) => {
     await requireUser(ctx);
-    
-    // Jeśli ustawiamy ten sprint jako aktywny, musimy upewnić się, że nie ma innych aktywnych sprintów.
+
     if (args.status === "active") {
-      const activeSprints = await ctx.db.query("itKanbanSprints").filter((q) => q.eq(q.field("status"), "active")).collect();
+      const activeSprints = await ctx.db
+        .query("itKanbanSprints")
+        .withIndex("by_status", (q) => q.eq("status", "active"))
+        .collect();
       for (const sprint of activeSprints) {
         if (sprint._id !== args.id) {
           await ctx.db.patch(sprint._id, { status: "completed", endDate: Date.now() });
         }
       }
-      await ctx.db.patch(args.id, { status: args.status, startDate: Date.now(), endDate: undefined });
+      const patch: Record<string, unknown> = {
+        status: args.status,
+        startDate: args.startDate ?? Date.now(),
+        endDate: args.endDate,
+      };
+      if (args.name !== undefined) patch.name = args.name;
+      if (args.goal !== undefined) patch.goal = args.goal === null ? undefined : args.goal;
+      await ctx.db.patch(args.id, patch);
     } else if (args.status === "completed") {
-      // Roll-over uncompleted tasks to the backlog
-      const sprintTasks = await ctx.db.query("itKanbanTasks").withIndex("by_sprint", (q) => q.eq("sprintId", args.id)).collect();
+      // Roll-over uncompleted tasks to the backlog or a chosen planned sprint
+      const targetSprintId =
+        args.moveIncompleteToSprintId === null || args.moveIncompleteToSprintId === undefined
+          ? undefined
+          : args.moveIncompleteToSprintId;
+      const sprintTasks = await ctx.db
+        .query("itKanbanTasks")
+        .withIndex("by_sprint", (q) => q.eq("sprintId", args.id))
+        .collect();
       for (const task of sprintTasks) {
         if (!task.isCompleted) {
-          await ctx.db.patch(task._id, { sprintId: undefined });
+          await ctx.db.patch(task._id, { sprintId: targetSprintId });
         }
       }
       await ctx.db.patch(args.id, { status: args.status, endDate: Date.now() });

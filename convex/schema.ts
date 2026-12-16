@@ -1007,10 +1007,11 @@ export default defineSchema({
 
   itKanbanSprints: defineTable({
     name: v.string(),
+    goal: v.optional(v.string()),
     status: v.union(v.literal("planned"), v.literal("active"), v.literal("completed")),
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
-  }),
+  }).index("by_status", ["status"]),
 
   itKanbanTasks: defineTable({
     columnId: v.id("itKanbanColumns"),

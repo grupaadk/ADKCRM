@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ITKanbanTab } from "@/app/admin/ustawienia/ITKanbanTab";
+import { ITBacklogView } from "@/components/it/ITBacklogView";
 import { ITTimeTrackerWidget } from "@/components/it/ITTimeTrackerWidget";
 import { ITTimeReportsView } from "@/components/it/ITTimeReportsView";
 import { ITServicesManager } from "@/components/it/ITServicesManager";
@@ -17,7 +17,7 @@ export default function PracaITPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">Praca IT</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Tracker czasu pracy, tablica zadań IT, raporty oraz subskrypcje i usługi IT.
+            Tracker czasu pracy, backlog i sprinty IT, raporty oraz subskrypcje i usługi IT.
           </p>
         </div>
 
@@ -33,7 +33,7 @@ export default function PracaITPage() {
             }`}
           >
             <Kanban className="size-4 text-[#4dbdc6]" />
-            Tablica i Tracker
+            Backlog i Tracker
           </button>
           <button
             type="button"
@@ -65,10 +65,10 @@ export default function PracaITPage() {
       {/* Zawartość zależna od aktywnej zakładki */}
       {activeTab === "board" ? (
         <>
-          {/* Tracker Czasu Pracy IT (nad Kanbanem) */}
+          {/* Tracker Czasu Pracy IT (nad Backlogiem) */}
           <ITTimeTrackerWidget />
-          {/* Kanban i Backlog */}
-          <ITKanbanTab />
+          {/* Widok Sprintów i Backlogu w stylu Jira */}
+          <ITBacklogView />
         </>
       ) : activeTab === "reports" ? (
         /* Widok Raportowania Czasowego */
