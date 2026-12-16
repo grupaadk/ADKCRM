@@ -65,6 +65,8 @@ export default function ShareClientScheduleModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedLogin, setCopiedLogin] = useState(false);
+  const [copiedPin, setCopiedPin] = useState(false);
   const [copiedMessage, setCopiedMessage] = useState(false);
 
   const effectiveLogin =
@@ -126,6 +128,20 @@ export default function ShareClientScheduleModal({
     setCopiedLink(true);
     toast.success("Skopiowano link do schowka");
     setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleCopyLogin = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopiedLogin(true);
+    toast.success("Skopiowano login do schowka");
+    setTimeout(() => setCopiedLogin(false), 2000);
+  };
+
+  const handleCopyPin = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopiedPin(true);
+    toast.success("Skopiowano PIN do schowka");
+    setTimeout(() => setCopiedPin(false), 2000);
   };
 
   const handleCopyClientMessage = async () => {
@@ -270,20 +286,84 @@ export default function ShareClientScheduleModal({
                     </button>
                   </div>
 
-                  {/* Freshly saved credentials highlight */}
-                  {lastSavedCredentials && (
-                    <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-3">
-                        <span>
-                          Login: <strong className="font-mono">{lastSavedCredentials.login}</strong>
+                  {/* Credentials with separate copy CTAs */}
+                  {lastSavedCredentials ? (
+                    <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5 text-xs text-slate-700 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          Login:{" "}
+                          <strong className="font-mono text-slate-900">
+                            {lastSavedCredentials.login}
+                          </strong>
                         </span>
-                        <span>
-                          PIN: <strong className="font-mono">{lastSavedCredentials.pin}</strong>
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyLogin(lastSavedCredentials.login)}
+                          className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-teal-50 transition shrink-0"
+                        >
+                          {copiedLogin ? (
+                            <>
+                              <Check className="size-3 text-emerald-600" />
+                              Skopiowano
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="size-3" />
+                              Kopiuj login
+                            </>
+                          )}
+                        </button>
                       </div>
-                      <span className="text-[10px] font-semibold text-teal-700">
-                        Zapisz lub skopiuj teraz
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          PIN:{" "}
+                          <strong className="font-mono text-slate-900 tracking-wider">
+                            {lastSavedCredentials.pin}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPin(lastSavedCredentials.pin)}
+                          className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-teal-50 transition shrink-0"
+                        >
+                          {copiedPin ? (
+                            <>
+                              <Check className="size-3 text-emerald-600" />
+                              Skopiowano
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="size-3" />
+                              Kopiuj PIN
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        Login:{" "}
+                        <strong className="font-mono text-slate-900">{share.login}</strong>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLogin(share.login)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition shrink-0"
+                      >
+                        {copiedLogin ? (
+                          <>
+                            <Check className="size-3 text-emerald-600" />
+                            Skopiowano
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="size-3" />
+                            Kopiuj login
+                          </>
+                        )}
+                      </button>
                     </div>
                   )}
 
