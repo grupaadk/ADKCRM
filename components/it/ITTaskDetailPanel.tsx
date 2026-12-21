@@ -176,11 +176,11 @@ export function ITTaskDetailPanel({
             </div>
           </div>
 
-          {/* Sprint */}
+          {/* Tydzień */}
           <div className="px-3 py-2.5 flex items-center justify-between gap-3">
             <span className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
               <Calendar className="size-3.5" />
-              Sprint
+              Tydzień
             </span>
             <select
               value={task.sprintId ?? "backlog"}
@@ -196,7 +196,6 @@ export function ITTaskDetailPanel({
               {assignableSprints.map((s) => (
                 <option key={s._id} value={s._id}>
                   {s.name}
-                  {s.status === "active" ? " (Aktywny)" : ""}
                 </option>
               ))}
             </select>

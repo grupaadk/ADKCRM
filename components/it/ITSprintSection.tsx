@@ -9,9 +9,6 @@ import {
   ChevronRight,
   Plus,
   MoreHorizontal,
-  Play,
-  CheckCircle2,
-  Pencil,
   Trash2,
   Calendar,
 } from "lucide-react";
@@ -39,7 +36,7 @@ function pluralizeTasks(count: number): string {
 type ITSprintSectionProps = Readonly<{
   containerId: string;
   title: string;
-  variant: "active" | "planned" | "backlog" | "completed";
+  variant: "week" | "backlog" | "completed";
   sprint?: Doc<"itKanbanSprints">;
   tasks: Doc<"itKanbanTasks">[];
   columns: Doc<"itKanbanColumns">[];
@@ -58,9 +55,6 @@ type ITSprintSectionProps = Readonly<{
     },
   ) => Promise<void>;
   onDeleteTask: (taskId: Id<"itKanbanTasks">) => Promise<void>;
-  onStartSprint?: () => void;
-  onCompleteSprint?: () => void;
-  onEditSprint?: () => void;
   onDeleteSprint?: () => void;
   onCreateSprintFromBacklog?: () => void;
 }>;
@@ -79,9 +73,6 @@ export function ITSprintSection({
   onCreateTask,
   onUpdateTask,
   onDeleteTask,
-  onStartSprint,
-  onCompleteSprint,
-  onEditSprint,
   onDeleteSprint,
   onCreateSprintFromBacklog,
 }: ITSprintSectionProps) {
@@ -125,11 +116,9 @@ export function ITSprintSection({
     .filter((entry) => entry.count > 0);
 
   const containerClasses =
-    variant === "active"
-      ? "bg-slate-50/90 border-teal-200/90"
-      : variant === "completed"
-        ? "bg-slate-50/50 border-slate-200/70"
-        : "bg-slate-50/70 border-slate-200/80";
+    variant === "completed"
+      ? "bg-slate-50/50 border-slate-200/70"
+      : "bg-slate-50/80 border-slate-200/80";
 
   return (
     <section
@@ -161,25 +150,6 @@ export function ITSprintSection({
             >
               {title}
             </h3>
-
-            {variant === "active" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-100 text-[#2b8f98]">
-                <span className="size-1.5 rounded-full bg-[#4dbdc6]" />
-                Aktywny
-              </span>
-            )}
-
-            {variant === "planned" && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-200/80 text-slate-600">
-                Planowany
-              </span>
-            )}
-
-            {variant === "completed" && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700">
-                Zakończony
-              </span>
-            )}
 
             {dateRange && (
               <span className="inline-flex items-center gap-1 text-xs text-slate-500">
@@ -215,28 +185,6 @@ export function ITSprintSection({
             </div>
           )}
 
-          {variant === "active" && onCompleteSprint && (
-            <button
-              type="button"
-              onClick={onCompleteSprint}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 shadow-2xs transition"
-            >
-              <CheckCircle2 className="size-3.5 text-emerald-600" />
-              Zakończ sprint
-            </button>
-          )}
-
-          {variant === "planned" && onStartSprint && (
-            <button
-              type="button"
-              onClick={onStartSprint}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 shadow-2xs transition"
-            >
-              <Play className="size-3.5 text-[#4dbdc6]" />
-              Rozpocznij sprint
-            </button>
-          )}
-
           {variant === "backlog" && onCreateSprintFromBacklog && (
             <button
               type="button"
@@ -244,17 +192,17 @@ export function ITSprintSection({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 shadow-2xs transition"
             >
               <Plus className="size-3.5" />
-              Utwórz sprint
+              Dodaj tydzień
             </button>
           )}
 
-          {sprint && !readOnly && (onEditSprint || onDeleteSprint) && (
+          {sprint && !readOnly && onDeleteSprint && (
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setMenuOpen((v) => !v)}
                 className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition"
-                title="Opcje sprintu"
+                title="Opcje tygodnia"
               >
                 <MoreHorizontal className="size-4" />
               </button>
@@ -265,32 +213,17 @@ export function ITSprintSection({
                     onClick={() => setMenuOpen(false)}
                   />
                   <div className="absolute right-0 mt-1 w-40 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-xs">
-                    {onEditSprint && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onEditSprint();
-                        }}
-                        className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                      >
-                        <Pencil className="size-3.5 text-slate-400" />
-                        Edytuj sprint
-                      </button>
-                    )}
-                    {onDeleteSprint && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onDeleteSprint();
-                        }}
-                        className="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50 flex items-center gap-2 font-medium"
-                      >
-                        <Trash2 className="size-3.5" />
-                        Usuń sprint
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onDeleteSprint();
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50 flex items-center gap-2 font-medium"
+                    >
+                      <Trash2 className="size-3.5" />
+                      Usuń tydzień
+                    </button>
                   </div>
                 </>
               )}
@@ -322,10 +255,10 @@ export function ITSprintSection({
                 }`}
               >
                 {variant === "backlog"
-                  ? "Backlog jest pusty — dodaj nowe zadanie poniżej lub przeciągnij je ze sprintu."
+                  ? "Backlog jest pusty — dodaj nowe zadanie poniżej lub przeciągnij je z tygodnia."
                   : variant === "completed"
-                    ? "Brak zadań w tym sprincie."
-                    : "Zaplanuj sprint — przeciągnij zadania z Backlogu lub utwórz nowe poniżej."}
+                    ? "Brak zadań w tym tygodniu."
+                    : "Tydzień jest pusty — przeciągnij zadania z Backlogu lub utwórz nowe poniżej."}
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200/90 bg-white overflow-visible shadow-2xs">

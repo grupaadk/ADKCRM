@@ -167,4 +167,37 @@ describe("itKanban backlog & sprints", () => {
     expect(tasks.find((x) => x._id === doneTask)?.sprintId).toBe(sprint1Id);
     expect(tasks.find((x) => x._id === openTask)?.sprintId).toBe(sprint2Id);
   });
+
+  test("creates consecutive weeks with one click via createNextWeek", async () => {
+    const t = convexTest(schema);
+    const { asUser } = await setupAuthContext(t);
+
+    // 2026-12-21 is Monday of ISO week 52
+    const w1Id = await asUser.mutation(api.itKanban.createNextWeek, {
+      localDate: "2026-12-21",
+    });
+    const w2Id = await asUser.mutation(api.itKanban.createNextWeek, {
+      localDate: "2026-12-21",
+    });
+    const w3Id = await asUser.mutation(api.itKanban.createNextWeek, {
+      localDate: "2026-12-21",
+    });
+
+    const weeks = await asUser.query(api.itKanban.getSprints, {});
+    const w1 = weeks.find((w) => w._id === w1Id);
+    const w2 = weeks.find((w) => w._id === w2Id);
+    const w3 = weeks.find((w) => w._id === w3Id);
+
+    expect(w1?.name).toBe("Tydzień 52");
+    expect(w1?.startDate).toBe(Date.UTC(2026, 11, 21, 12, 0, 0));
+    expect(w1?.endDate).toBe(Date.UTC(2026, 11, 27, 12, 0, 0));
+
+    expect(w2?.name).toBe("Tydzień 53");
+    expect(w2?.startDate).toBe(Date.UTC(2026, 11, 28, 12, 0, 0));
+    expect(w2?.endDate).toBe(Date.UTC(2027, 0, 3, 12, 0, 0));
+
+    expect(w3?.name).toBe("Tydzień 1");
+    expect(w3?.startDate).toBe(Date.UTC(2027, 0, 4, 12, 0, 0));
+    expect(w3?.endDate).toBe(Date.UTC(2027, 0, 10, 12, 0, 0));
+  });
 });

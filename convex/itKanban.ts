@@ -207,7 +207,75 @@ export const moveTaskToSprint = mutation({
   },
 });
 
-// --- SPRINTS ---
+// --- SPRINTS / WEEKS ---
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function getMondayUtcNoon(ms: number): number {
+  const d = new Date(ms);
+  const day = d.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  return Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate() + diffToMonday,
+    12,
+    0,
+    0,
+  );
+}
+
+function getIsoWeekNumber(utcNoonMs: number): number {
+  const d = new Date(utcNoonMs);
+  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dayNum = target.getUTCDay() || 7;
+  target.setUTCDate(target.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
+  return Math.ceil(((target.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
+}
+
+function parseLocalDateToUtcNoon(localDate?: string): number {
+  if (localDate && /^\d{4}-\d{2}-\d{2}$/.test(localDate)) {
+    const [y, m, d] = localDate.split("-").map(Number);
+    return Date.UTC(y, m - 1, d, 12, 0, 0);
+  }
+  const now = new Date();
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0);
+}
+
+export const createNextWeek = mutation({
+  args: {
+    localDate: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    const existing = await ctx.db.query("itKanbanSprints").collect();
+    const activeOrPlannedWithDates = existing.filter(
+      (s) => s.status !== "completed" && (s.endDate !== undefined || s.startDate !== undefined),
+    );
+
+    let weekStart: number;
+    if (activeOrPlannedWithDates.length > 0) {
+      const latestMs = Math.max(
+        ...activeOrPlannedWithDates.map((s) => s.endDate ?? s.startDate!),
+      );
+      weekStart = getMondayUtcNoon(latestMs) + 7 * DAY_MS;
+    } else {
+      const todayNoon = parseLocalDateToUtcNoon(args.localDate);
+      weekStart = getMondayUtcNoon(todayNoon);
+    }
+
+    const weekEnd = weekStart + 6 * DAY_MS;
+    const weekNumber = getIsoWeekNumber(weekStart);
+
+    return await ctx.db.insert("itKanbanSprints", {
+      name: `Tydzień ${weekNumber}`,
+      startDate: weekStart,
+      endDate: weekEnd,
+      status: "planned",
+    });
+  },
+});
 
 export const getSprints = query({
   args: {},

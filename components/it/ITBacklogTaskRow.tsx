@@ -137,7 +137,7 @@ export function ITBacklogTaskRow({
           {...listeners}
           onClick={(e) => e.stopPropagation()}
           className="p-0.5 -ml-0.5 text-slate-300 hover:text-slate-500 cursor-grab active:cursor-grabbing flex-shrink-0"
-          title="Przeciągnij, aby zmienić kolejność lub przenieść do sprintu"
+          title="Przeciągnij, aby zmienić kolejność lub przenieść do tygodnia"
         >
           <GripVertical className="size-4" />
         </button>
@@ -312,7 +312,7 @@ export function ITBacklogTaskRow({
                   {assignableSprints.length > 0 && (
                     <>
                       <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-t border-slate-100 mt-1 first:border-t-0 first:mt-0">
-                        Przenieś do sprintu
+                        Przenieś do tygodnia
                       </div>
                       {assignableSprints.map((s) => (
                         <button
@@ -328,11 +328,6 @@ export function ITBacklogTaskRow({
                             <CornerRightUp className="size-3.5 text-slate-400 flex-shrink-0" />
                             <span className="truncate">{s.name}</span>
                           </span>
-                          {s.status === "active" && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-teal-50 text-[#3caeb7]">
-                              Aktywny
-                            </span>
-                          )}
                         </button>
                       ))}
                     </>

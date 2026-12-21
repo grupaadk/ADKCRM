@@ -17,7 +17,7 @@ export default function PracaITPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">Praca IT</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Tracker czasu pracy, backlog i sprinty IT, raporty oraz subskrypcje i usługi IT.
+            Tracker czasu pracy, backlog i tygodnie IT, raporty oraz subskrypcje i usługi IT.
           </p>
         </div>
 
@@ -67,7 +67,7 @@ export default function PracaITPage() {
         <>
           {/* Tracker Czasu Pracy IT (nad Backlogiem) */}
           <ITTimeTrackerWidget />
-          {/* Widok Sprintów i Backlogu w stylu Jira */}
+          {/* Widok Tygodni i Backlogu */}
           <ITBacklogView />
         </>
       ) : activeTab === "reports" ? (

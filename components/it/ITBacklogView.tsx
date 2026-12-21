@@ -17,7 +17,6 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import {
   Search,
   Plus,
-  History,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -25,12 +24,7 @@ import {
 import { ITSprintSection } from "./ITSprintSection";
 import { ITBacklogTaskRowOverlay } from "./ITBacklogTaskRow";
 import { ITTaskDetailPanel } from "./ITTaskDetailPanel";
-import {
-  CreateEditSprintModal,
-  StartSprintModal,
-  CompleteSprintModal,
-  ManageStatusesModal,
-} from "./ITSprintModals";
+import { ManageStatusesModal } from "./ITSprintModals";
 
 const BACKLOG_CONTAINER_ID = "container:backlog";
 
@@ -65,27 +59,21 @@ export function ITBacklogView() {
   const deleteTask = useMutation(api.itKanban.deleteTask);
   const moveTaskToSprint = useMutation(api.itKanban.moveTaskToSprint);
 
-  const createSprint = useMutation(api.itKanban.createSprint);
-  const updateSprint = useMutation(api.itKanban.updateSprint);
-  const updateSprintStatus = useMutation(api.itKanban.updateSprintStatus);
+  const createNextWeek = useMutation(api.itKanban.createNextWeek);
   const deleteSprint = useMutation(api.itKanban.deleteSprint);
 
   // Filters & view state
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
-  const [showHistory, setShowHistory] = useState(false);
 
   // Selection & DnD
   const [selectedTaskId, setSelectedTaskId] = useState<Id<"itKanbanTasks"> | null>(null);
   const [activeDragTaskId, setActiveDragTaskId] = useState<Id<"itKanbanTasks"> | null>(null);
 
-  // Modals
-  const [createSprintOpen, setCreateSprintOpen] = useState(false);
-  const [editingSprint, setEditingSprint] = useState<Doc<"itKanbanSprints"> | null>(null);
-  const [startingSprint, setStartingSprint] = useState<Doc<"itKanbanSprints"> | null>(null);
-  const [completingSprint, setCompletingSprint] = useState<Doc<"itKanbanSprints"> | null>(null);
+  // Modals & action state
   const [manageStatusesOpen, setManageStatusesOpen] = useState(false);
+  const [addingWeek, setAddingWeek] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -93,23 +81,15 @@ export function ITBacklogView() {
     }),
   );
 
-  // Sprint buckets
-  const activeSprints = useMemo(
-    () => sprints.filter((s) => s.status === "active"),
-    [sprints],
-  );
-  const plannedSprints = useMemo(
+  // Weeks (non-completed buckets sorted chronologically)
+  const weeks = useMemo(
     () =>
       sprints
-        .filter((s) => s.status === "planned")
-        .sort((a, b) => a._creationTime - b._creationTime),
-    [sprints],
-  );
-  const completedSprints = useMemo(
-    () =>
-      sprints
-        .filter((s) => s.status === "completed")
-        .sort((a, b) => (b.endDate ?? b._creationTime) - (a.endDate ?? a._creationTime)),
+        .filter((s) => s.status !== "completed")
+        .sort(
+          (a, b) =>
+            (a.startDate ?? a._creationTime) - (b.startDate ?? b._creationTime),
+        ),
     [sprints],
   );
 
@@ -246,11 +226,21 @@ export function ITBacklogView() {
     });
   };
 
-  const nextDefaultSprintName = `Sprint ${sprints.length + 1}`;
+  const handleAddNextWeek = async () => {
+    if (addingWeek) return;
+    setAddingWeek(true);
+    try {
+      const now = new Date();
+      const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      await createNextWeek({ localDate });
+    } finally {
+      setAddingWeek(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
-      {/* Top Toolbar (Jira Backlog style) */}
+      {/* Top Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
           {/* Search */}
@@ -260,7 +250,7 @@ export function ITBacklogView() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Szukaj w backlogu i sprintach..."
+              placeholder="Szukaj w backlogu i tygodniach..."
               className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-[#4dbdc6] transition"
             />
             {searchQuery && (
@@ -328,24 +318,12 @@ export function ITBacklogView() {
 
           <button
             type="button"
-            onClick={() => setShowHistory((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
-              showHistory
-                ? "bg-slate-900 text-white border-slate-900"
-                : "text-slate-600 bg-slate-50 border-slate-200 hover:bg-slate-100"
-            }`}
-          >
-            <History className="size-3.5" />
-            Historia ({completedSprints.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCreateSprintOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#4dbdc6] text-white hover:bg-[#3caeb7] shadow-2xs transition"
+            onClick={() => void handleAddNextWeek()}
+            disabled={addingWeek}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#4dbdc6] text-white hover:bg-[#3caeb7] shadow-2xs transition disabled:opacity-50"
           >
             <Plus className="size-3.5" />
-            Utwórz sprint
+            Dodaj kolejny tydzień
           </button>
         </div>
       </div>
@@ -376,21 +354,21 @@ export function ITBacklogView() {
             onDragStart={handleDragStart}
             onDragEnd={(e) => void handleDragEnd(e)}
           >
-            {/* Active Sprints */}
-            {activeSprints.map((sprint) => (
+            {/* Weeks */}
+            {weeks.map((week) => (
               <ITSprintSection
-                key={sprint._id}
-                containerId={sprintContainerId(sprint._id)}
-                title={sprint.name}
-                variant="active"
-                sprint={sprint}
-                tasks={getTasksForSprint(sprint._id)}
+                key={week._id}
+                containerId={sprintContainerId(week._id)}
+                title={week.name}
+                variant="week"
+                sprint={week}
+                tasks={getTasksForSprint(week._id)}
                 columns={columns}
                 allSprints={sprints}
                 selectedTaskId={selectedTaskId}
                 defaultExpanded
                 onSelectTask={setSelectedTaskId}
-                onCreateTask={(title) => handleQuickCreateTask(title, sprint._id)}
+                onCreateTask={(title) => handleQuickCreateTask(title, week._id)}
                 onUpdateTask={async (id, updates) => {
                   await updateTask({ id, ...updates });
                 }}
@@ -398,43 +376,9 @@ export function ITBacklogView() {
                   if (selectedTaskId === id) setSelectedTaskId(null);
                   await deleteTask({ id });
                 }}
-                onCompleteSprint={() => setCompletingSprint(sprint)}
-                onEditSprint={() => setEditingSprint(sprint)}
                 onDeleteSprint={async () => {
-                  if (confirm("Usunąć ten sprint? Zadania wrócą do Backlogu.")) {
-                    await deleteSprint({ id: sprint._id });
-                  }
-                }}
-              />
-            ))}
-
-            {/* Planned Sprints */}
-            {plannedSprints.map((sprint) => (
-              <ITSprintSection
-                key={sprint._id}
-                containerId={sprintContainerId(sprint._id)}
-                title={sprint.name}
-                variant="planned"
-                sprint={sprint}
-                tasks={getTasksForSprint(sprint._id)}
-                columns={columns}
-                allSprints={sprints}
-                selectedTaskId={selectedTaskId}
-                defaultExpanded
-                onSelectTask={setSelectedTaskId}
-                onCreateTask={(title) => handleQuickCreateTask(title, sprint._id)}
-                onUpdateTask={async (id, updates) => {
-                  await updateTask({ id, ...updates });
-                }}
-                onDeleteTask={async (id) => {
-                  if (selectedTaskId === id) setSelectedTaskId(null);
-                  await deleteTask({ id });
-                }}
-                onStartSprint={() => setStartingSprint(sprint)}
-                onEditSprint={() => setEditingSprint(sprint)}
-                onDeleteSprint={async () => {
-                  if (confirm("Usunąć ten sprint? Zadania wrócą do Backlogu.")) {
-                    await deleteSprint({ id: sprint._id });
+                  if (confirm("Usunąć ten tydzień? Zadania wrócą do Backlogu.")) {
+                    await deleteSprint({ id: week._id });
                   }
                 }}
               />
@@ -459,7 +403,7 @@ export function ITBacklogView() {
                 if (selectedTaskId === id) setSelectedTaskId(null);
                 await deleteTask({ id });
               }}
-              onCreateSprintFromBacklog={() => setCreateSprintOpen(true)}
+              onCreateSprintFromBacklog={() => void handleAddNextWeek()}
             />
 
             <DragOverlay dropAnimation={null}>
@@ -471,45 +415,6 @@ export function ITBacklogView() {
               ) : null}
             </DragOverlay>
           </DndContext>
-
-          {/* Completed Sprints (History) */}
-          {showHistory && (
-            <div className="pt-2 space-y-3">
-              <div className="flex items-center justify-between px-1">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Zakończone sprinty ({completedSprints.length})
-                </h4>
-              </div>
-              {completedSprints.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 py-8 text-center text-xs text-slate-400">
-                  Brak zakończonych sprintów.
-                </div>
-              ) : (
-                completedSprints.map((sprint) => (
-                  <ITSprintSection
-                    key={sprint._id}
-                    containerId={sprintContainerId(sprint._id)}
-                    title={sprint.name}
-                    variant="completed"
-                    sprint={sprint}
-                    tasks={getTasksForSprint(sprint._id)}
-                    columns={columns}
-                    allSprints={sprints}
-                    selectedTaskId={selectedTaskId}
-                    defaultExpanded={false}
-                    onSelectTask={setSelectedTaskId}
-                    onUpdateTask={async (id, updates) => {
-                  await updateTask({ id, ...updates });
-                }}
-                    onDeleteTask={async (id) => {
-                      if (selectedTaskId === id) setSelectedTaskId(null);
-                      await deleteTask({ id });
-                    }}
-                  />
-                ))
-              )}
-            </div>
-          )}
         </div>
 
         {/* Right-hand Task Detail Inspector */}
@@ -533,74 +438,6 @@ export function ITBacklogView() {
       </div>
 
       {/* Modals */}
-      {createSprintOpen && (
-        <CreateEditSprintModal
-          mode="create"
-          defaultName={nextDefaultSprintName}
-          onClose={() => setCreateSprintOpen(false)}
-          onSubmit={async (data) => {
-            await createSprint(data);
-          }}
-        />
-      )}
-
-      {editingSprint && (
-        <CreateEditSprintModal
-          mode="edit"
-          sprint={editingSprint}
-          onClose={() => setEditingSprint(null)}
-          onSubmit={async (data) => {
-            await updateSprint({
-              id: editingSprint._id,
-              name: data.name,
-              goal: data.goal ?? null,
-              startDate: data.startDate ?? null,
-              endDate: data.endDate ?? null,
-            });
-          }}
-        />
-      )}
-
-      {startingSprint && (
-        <StartSprintModal
-          sprint={startingSprint}
-          taskCount={tasks.filter((t) => t.sprintId === startingSprint._id).length}
-          hasActiveSprint={activeSprints.length > 0}
-          onClose={() => setStartingSprint(null)}
-          onConfirm={async (data) => {
-            await updateSprintStatus({
-              id: startingSprint._id,
-              status: "active",
-              name: data.name,
-              goal: data.goal ?? null,
-              startDate: data.startDate,
-              endDate: data.endDate,
-            });
-          }}
-        />
-      )}
-
-      {completingSprint && (
-        <CompleteSprintModal
-          sprint={completingSprint}
-          completedCount={
-            tasks.filter((t) => t.sprintId === completingSprint._id && t.isCompleted).length
-          }
-          incompleteCount={
-            tasks.filter((t) => t.sprintId === completingSprint._id && !t.isCompleted).length
-          }
-          plannedSprints={plannedSprints}
-          onClose={() => setCompletingSprint(null)}
-          onConfirm={async (moveIncompleteToSprintId) => {
-            await updateSprintStatus({
-              id: completingSprint._id,
-              status: "completed",
-              moveIncompleteToSprintId,
-            });
-          }}
-        />
-      )}
-
       {manageStatusesOpen && (
         <ManageStatusesModal
           columns={columns}
