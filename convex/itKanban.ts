@@ -250,19 +250,24 @@ export const createNextWeek = mutation({
   handler: async (ctx, args) => {
     await requireUser(ctx);
     const existing = await ctx.db.query("itKanbanSprints").collect();
-    const activeOrPlannedWithDates = existing.filter(
-      (s) => s.status !== "completed" && (s.endDate !== undefined || s.startDate !== undefined),
+    const withDates = existing.filter(
+      (s) => s.endDate !== undefined || s.startDate !== undefined,
     );
 
+    const todayNoon = parseLocalDateToUtcNoon(args.localDate);
+    const currentWeekMonday = getMondayUtcNoon(todayNoon);
+
     let weekStart: number;
-    if (activeOrPlannedWithDates.length > 0) {
+    if (withDates.length > 0) {
       const latestMs = Math.max(
-        ...activeOrPlannedWithDates.map((s) => s.endDate ?? s.startDate!),
+        ...withDates.map((s) => s.endDate ?? s.startDate!),
       );
-      weekStart = getMondayUtcNoon(latestMs) + 7 * DAY_MS;
+      weekStart = Math.max(
+        getMondayUtcNoon(latestMs) + 7 * DAY_MS,
+        currentWeekMonday,
+      );
     } else {
-      const todayNoon = parseLocalDateToUtcNoon(args.localDate);
-      weekStart = getMondayUtcNoon(todayNoon);
+      weekStart = currentWeekMonday;
     }
 
     const weekEnd = weekStart + 6 * DAY_MS;
@@ -273,6 +278,19 @@ export const createNextWeek = mutation({
       startDate: weekStart,
       endDate: weekEnd,
       status: "planned",
+    });
+  },
+});
+
+export const setWeekArchived = mutation({
+  args: {
+    id: v.id("itKanbanSprints"),
+    archived: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    await requireUser(ctx);
+    await ctx.db.patch(args.id, {
+      status: args.archived ? "completed" : "planned",
     });
   },
 });

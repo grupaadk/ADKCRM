@@ -17,6 +17,7 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import {
   Search,
   Plus,
+  Archive,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -60,12 +61,14 @@ export function ITBacklogView() {
   const moveTaskToSprint = useMutation(api.itKanban.moveTaskToSprint);
 
   const createNextWeek = useMutation(api.itKanban.createNextWeek);
+  const setWeekArchived = useMutation(api.itKanban.setWeekArchived);
   const deleteSprint = useMutation(api.itKanban.deleteSprint);
 
   // Filters & view state
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [showArchive, setShowArchive] = useState(false);
 
   // Selection & DnD
   const [selectedTaskId, setSelectedTaskId] = useState<Id<"itKanbanTasks"> | null>(null);
@@ -89,6 +92,18 @@ export function ITBacklogView() {
         .sort(
           (a, b) =>
             (a.startDate ?? a._creationTime) - (b.startDate ?? b._creationTime),
+        ),
+    [sprints],
+  );
+
+  const archivedWeeks = useMemo(
+    () =>
+      sprints
+        .filter((s) => s.status === "completed")
+        .sort(
+          (a, b) =>
+            (b.endDate ?? b.startDate ?? b._creationTime) -
+            (a.endDate ?? a.startDate ?? a._creationTime),
         ),
     [sprints],
   );
@@ -318,6 +333,19 @@ export function ITBacklogView() {
 
           <button
             type="button"
+            onClick={() => setShowArchive((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+              showArchive
+                ? "bg-slate-900 text-white border-slate-900"
+                : "text-slate-600 bg-slate-50 border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <Archive className="size-3.5" />
+            Archiwum ({archivedWeeks.length})
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleAddNextWeek()}
             disabled={addingWeek}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#4dbdc6] text-white hover:bg-[#3caeb7] shadow-2xs transition disabled:opacity-50"
@@ -376,6 +404,9 @@ export function ITBacklogView() {
                   if (selectedTaskId === id) setSelectedTaskId(null);
                   await deleteTask({ id });
                 }}
+                onArchiveWeek={() => {
+                  void setWeekArchived({ id: week._id, archived: true });
+                }}
                 onDeleteSprint={async () => {
                   if (confirm("Usunąć ten tydzień? Zadania wrócą do Backlogu.")) {
                     await deleteSprint({ id: week._id });
@@ -415,6 +446,53 @@ export function ITBacklogView() {
               ) : null}
             </DragOverlay>
           </DndContext>
+
+          {/* Archived Weeks */}
+          {showArchive && (
+            <div className="pt-2 space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Archiwum tygodni ({archivedWeeks.length})
+                </h4>
+              </div>
+              {archivedWeeks.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 py-8 text-center text-xs text-slate-400">
+                  Brak zarchiwizowanych tygodni.
+                </div>
+              ) : (
+                archivedWeeks.map((week) => (
+                  <ITSprintSection
+                    key={week._id}
+                    containerId={sprintContainerId(week._id)}
+                    title={week.name}
+                    variant="completed"
+                    sprint={week}
+                    tasks={getTasksForSprint(week._id)}
+                    columns={columns}
+                    allSprints={sprints}
+                    selectedTaskId={selectedTaskId}
+                    defaultExpanded={false}
+                    onSelectTask={setSelectedTaskId}
+                    onUpdateTask={async (id, updates) => {
+                      await updateTask({ id, ...updates });
+                    }}
+                    onDeleteTask={async (id) => {
+                      if (selectedTaskId === id) setSelectedTaskId(null);
+                      await deleteTask({ id });
+                    }}
+                    onRestoreWeek={() => {
+                      void setWeekArchived({ id: week._id, archived: false });
+                    }}
+                    onDeleteSprint={async () => {
+                      if (confirm("Usunąć ten tydzień? Zadania wrócą do Backlogu.")) {
+                        await deleteSprint({ id: week._id });
+                      }
+                    }}
+                  />
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right-hand Task Detail Inspector */}

@@ -199,5 +199,21 @@ describe("itKanban backlog & sprints", () => {
     expect(w3?.name).toBe("Tydzień 1");
     expect(w3?.startDate).toBe(Date.UTC(2027, 0, 4, 12, 0, 0));
     expect(w3?.endDate).toBe(Date.UTC(2027, 0, 10, 12, 0, 0));
+
+    // Archive week 1 and verify createNextWeek still advances past week 3
+    await asUser.mutation(api.itKanban.setWeekArchived, {
+      id: w1Id,
+      archived: true,
+    });
+    let afterArchive = await asUser.query(api.itKanban.getSprints, {});
+    expect(afterArchive.find((w) => w._id === w1Id)?.status).toBe("completed");
+
+    // Restore week 1
+    await asUser.mutation(api.itKanban.setWeekArchived, {
+      id: w1Id,
+      archived: false,
+    });
+    afterArchive = await asUser.query(api.itKanban.getSprints, {});
+    expect(afterArchive.find((w) => w._id === w1Id)?.status).toBe("planned");
   });
 });

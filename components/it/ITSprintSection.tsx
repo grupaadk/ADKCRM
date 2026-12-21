@@ -11,6 +11,8 @@ import {
   MoreHorizontal,
   Trash2,
   Calendar,
+  Archive,
+  ArchiveRestore,
 } from "lucide-react";
 import { ITBacklogTaskRow } from "./ITBacklogTaskRow";
 
@@ -55,6 +57,8 @@ type ITSprintSectionProps = Readonly<{
     },
   ) => Promise<void>;
   onDeleteTask: (taskId: Id<"itKanbanTasks">) => Promise<void>;
+  onArchiveWeek?: () => void;
+  onRestoreWeek?: () => void;
   onDeleteSprint?: () => void;
   onCreateSprintFromBacklog?: () => void;
 }>;
@@ -73,6 +77,8 @@ export function ITSprintSection({
   onCreateTask,
   onUpdateTask,
   onDeleteTask,
+  onArchiveWeek,
+  onRestoreWeek,
   onDeleteSprint,
   onCreateSprintFromBacklog,
 }: ITSprintSectionProps) {
@@ -196,7 +202,19 @@ export function ITSprintSection({
             </button>
           )}
 
-          {sprint && !readOnly && onDeleteSprint && (
+          {variant === "completed" && onRestoreWeek && (
+            <button
+              type="button"
+              onClick={onRestoreWeek}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 shadow-2xs transition"
+              title="Przywróć tydzień z archiwum"
+            >
+              <ArchiveRestore className="size-3.5 text-[#4dbdc6]" />
+              Przywróć
+            </button>
+          )}
+
+          {sprint && (onArchiveWeek || onDeleteSprint) && (
             <div className="relative">
               <button
                 type="button"
@@ -212,18 +230,33 @@ export function ITSprintSection({
                     className="fixed inset-0 z-30"
                     onClick={() => setMenuOpen(false)}
                   />
-                  <div className="absolute right-0 mt-1 w-40 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onDeleteSprint();
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50 flex items-center gap-2 font-medium"
-                    >
-                      <Trash2 className="size-3.5" />
-                      Usuń tydzień
-                    </button>
+                  <div className="absolute right-0 mt-1 w-44 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-xs">
+                    {!readOnly && onArchiveWeek && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onArchiveWeek();
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium"
+                      >
+                        <Archive className="size-3.5 text-slate-400" />
+                        Ukryj (archiwizuj)
+                      </button>
+                    )}
+                    {onDeleteSprint && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onDeleteSprint();
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50 flex items-center gap-2 font-medium"
+                      >
+                        <Trash2 className="size-3.5" />
+                        Usuń tydzień
+                      </button>
+                    )}
                   </div>
                 </>
               )}
