@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
-import Script from "next/script";
+import { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -91,10 +90,6 @@ import { LogOut, LogIn, ShieldCheck } from "lucide-react";
 import { format } from "date-fns";
 import { pl } from "date-fns/locale";
 
-const RECAPTCHA_SITE_KEY =
-  process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY ||
-  "6Lc8fykuAAAAAHaKhCBymLze0Wktfqm2xMjUltkN";
-
 function SortablePhotoItem({ id, src, index, rotation, onRemove, onRotate }: { id: string; src: string; index: number; rotation: number; onRemove: (index: number) => void; onRotate: (index: number) => void }) {
   const {
     attributes,
@@ -183,59 +178,8 @@ function AppPwaMain() {
   // Login Form state for PWA
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [recaptchaToken, setRecaptchaToken] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
-  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<number | null>(null);
-
-  const renderRecaptcha = useCallback(() => {
-    if (!RECAPTCHA_SITE_KEY) return;
-    if (!recaptchaContainerRef.current) return;
-    if (widgetIdRef.current !== null) return;
-    const grecaptcha = (window as { grecaptcha?: {
-      ready?: (cb: () => void) => void;
-      render?: (
-        container: HTMLElement,
-        params: {
-          sitekey: string;
-          callback?: (token: string) => void;
-          "expired-callback"?: () => void;
-          "error-callback"?: () => void;
-        },
-      ) => number;
-      reset?: (widgetId?: number) => void;
-    } }).grecaptcha;
-    if (!grecaptcha?.ready) return;
-
-    grecaptcha.ready(() => {
-      if (!recaptchaContainerRef.current || widgetIdRef.current !== null) return;
-      if (!grecaptcha.render) return;
-      widgetIdRef.current = grecaptcha.render(recaptchaContainerRef.current, {
-        sitekey: RECAPTCHA_SITE_KEY,
-        callback: (token: string) => {
-          setRecaptchaToken(token);
-          setLoginError(null);
-        },
-        "expired-callback": () => {
-          setRecaptchaToken(null);
-        },
-        "error-callback": () => {
-          setRecaptchaToken(null);
-          setLoginError("Błąd ładowania reCAPTCHA. Odśwież stronę i spróbuj ponownie.");
-        },
-      });
-    });
-  }, []);
-
-  useEffect(() => {
-    if (me === null) {
-      renderRecaptcha();
-    } else {
-      widgetIdRef.current = null;
-      setRecaptchaToken(null);
-    }
-  }, [me, renderRecaptcha]);
   const [scheduleView, setScheduleView] = useState<"list" | "calendar">("list");
   const [isLandscape, setIsLandscape] = useState(false);
 
@@ -263,28 +207,18 @@ function AppPwaMain() {
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoginError(null);
-    if (!recaptchaToken) {
-      setLoginError("Potwierdź, że nie jesteś robotem.");
-      return;
-    }
     setLoginSubmitting(true);
     try {
       await signIn("password", {
         flow: "signIn",
         email: loginEmail.trim().toLowerCase(),
         password: loginPassword,
-        recaptchaToken,
       });
       setLoginEmail("");
       setLoginPassword("");
-      setRecaptchaToken(null);
       setActiveTab("home");
     } catch {
-      setLoginError("Nieprawidłowy login, hasło lub wygasła weryfikacja reCAPTCHA.");
-      setRecaptchaToken(null);
-      if (widgetIdRef.current !== null) {
-        (window as { grecaptcha?: { reset?: (id?: number) => void } }).grecaptcha?.reset?.(widgetIdRef.current);
-      }
+      setLoginError("Nieprawidłowy login lub hasło.");
     } finally {
       setLoginSubmitting(false);
     }
@@ -1102,20 +1036,6 @@ function AppPwaMain() {
                 className="w-full rounded-xl border border-gray-300 px-4 py-3 text-xs text-slate-800 focus:border-[#4dbdc6] focus:outline-none"
               />
             </div>
-
-            {RECAPTCHA_SITE_KEY && (
-              <>
-                <Script
-                  src="https://www.google.com/recaptcha/api.js?render=explicit"
-                  strategy="afterInteractive"
-                  onLoad={renderRecaptcha}
-                  onReady={renderRecaptcha}
-                />
-                <div className="flex justify-center">
-                  <div ref={recaptchaContainerRef} />
-                </div>
-              </>
-            )}
 
             <button
               type="submit"

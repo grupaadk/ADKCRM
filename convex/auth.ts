@@ -16,42 +16,6 @@ import type { Value } from "convex/values";
  * Publiczna rejestracja jest zablokowana. Konta tworzy wyłącznie admin
  * przez `createAccount` z `@convex-dev/auth/server` (patrz `convex/users.ts`).
  */
-/**
- * Weryfikuje token Google reCAPTCHA w usłudze siteverify.
- * Rzuca błąd, jeśli brakuje konfiguracji, token jest pusty lub Google odrzuci weryfikację.
- */
-export async function verifyRecaptchaToken(token: Value | undefined) {
-  const secret = process.env.RECAPTCHA_SECRET_KEY;
-  if (!secret) {
-    throw new Error("Brak konfiguracji RECAPTCHA_SECRET_KEY na serwerze.");
-  }
-  if (typeof token !== "string" || token.trim().length === 0) {
-    throw new Error("Potwierdź, że nie jesteś robotem (reCAPTCHA).");
-  }
-
-  const body = new URLSearchParams({
-    secret,
-    response: token,
-  });
-
-  const res = await fetch("https://www.google.com/recaptcha/api/siteverify", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString(),
-  });
-
-  if (!res.ok) {
-    throw new Error("Błąd połączenia z usługą reCAPTCHA.");
-  }
-
-  const data = (await res.json()) as { success?: boolean; score?: number };
-  if (!data.success) {
-    throw new Error("Weryfikacja reCAPTCHA nie powiodła się.");
-  }
-  if (typeof data.score === "number" && data.score < 0.5) {
-    throw new Error("Weryfikacja reCAPTCHA nie przeszła oceny bezpieczeństwa.");
-  }
-}
 
 const PBKDF2_PREFIX = "pbkdf2_sha256";
 const PBKDF2_ITERATIONS = 100_000;
@@ -159,12 +123,10 @@ const basePassword = Password<DataModel>({
   },
 });
 
-const passwordWithRecaptcha: typeof basePassword = {
+const passwordProvider: typeof basePassword = {
   ...basePassword,
   authorize: async (params, ctx) => {
     if (params.flow === "signIn") {
-      await verifyRecaptchaToken(params.recaptchaToken);
-
       // Weryfikujemy starsze hashe Scrypt w Action (brak limitu 1s mutacji),
       // a po poprawnej weryfikacji migrujemy je na szybki PBKDF2-SHA256.
       if (
@@ -196,5 +158,5 @@ const passwordWithRecaptcha: typeof basePassword = {
 };
 
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
-  providers: [passwordWithRecaptcha],
+  providers: [passwordProvider],
 });
