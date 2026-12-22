@@ -164,31 +164,34 @@ const passwordWithRecaptcha: typeof basePassword = {
   authorize: async (params, ctx) => {
     if (params.flow === "signIn") {
       await verifyRecaptchaToken(params.recaptchaToken);
-    }
-    const result = await basePassword.authorize(params, ctx);
-    // Jeśli konto nadal używa wolnego hasha Scrypt, po udanym logowaniu migrujemy je na PBKDF2.
-    if (
-      params.flow === "signIn" &&
-      typeof params.email === "string" &&
-      typeof params.password === "string"
-    ) {
-      const login = params.email.toLowerCase().trim();
-      try {
-        const isLegacy: boolean = await ctx.runQuery(
-          internal.users._hasLegacyPasswordHash,
+
+      // Weryfikujemy starsze hashe Scrypt w Action (brak limitu 1s mutacji),
+      // a po poprawnej weryfikacji migrujemy je na szybki PBKDF2-SHA256.
+      if (
+        typeof params.email === "string" &&
+        typeof params.password === "string"
+      ) {
+        const login = params.email.toLowerCase().trim();
+        const legacySecret: string | null = await ctx.runQuery(
+          internal.users._getLegacyPasswordHash,
           { login },
         );
-        if (isLegacy) {
+        if (legacySecret !== null) {
+          const valid = await new Scrypt().verify(
+            legacySecret,
+            params.password,
+          );
+          if (!valid) {
+            throw new Error("Invalid credentials");
+          }
           await modifyAccountCredentials(ctx, {
             provider: "password",
             account: { id: login, secret: params.password },
           });
         }
-      } catch {
-        // Migracja jest opcjonalna — nie przerywamy udanego logowania.
       }
     }
-    return result;
+    return await basePassword.authorize(params, ctx);
   },
 };
 

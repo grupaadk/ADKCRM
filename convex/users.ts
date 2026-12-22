@@ -217,17 +217,18 @@ export const _internalFindByLogin = internalQuery({
   },
 });
 
-export const _hasLegacyPasswordHash = internalQuery({
+export const _getLegacyPasswordHash = internalQuery({
   args: { login: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<string | null> => {
     const account = await ctx.db
       .query("authAccounts")
       .withIndex("providerAndAccountId", (q) =>
         q.eq("provider", "password").eq("providerAccountId", args.login),
       )
       .unique();
-    if (!account || !account.secret) return false;
-    return !account.secret.startsWith("pbkdf2_sha256$");
+    if (!account || !account.secret) return null;
+    if (account.secret.startsWith("pbkdf2_sha256$")) return null;
+    return account.secret;
   },
 });
 
