@@ -123,39 +123,51 @@ const basePassword = Password<DataModel>({
   },
 });
 
-const passwordProvider: typeof basePassword = {
+const baseWithOptions = basePassword as typeof basePassword & {
+  options: Record<string, unknown> & {
+    authorize: typeof basePassword.authorize;
+  };
+};
+
+const passwordProvider = {
   ...basePassword,
-  authorize: async (params, ctx) => {
-    if (params.flow === "signIn") {
-      // Weryfikujemy starsze hashe Scrypt w Action (brak limitu 1s mutacji),
-      // a po poprawnej weryfikacji migrujemy je na szybki PBKDF2-SHA256.
-      if (
-        typeof params.email === "string" &&
-        typeof params.password === "string"
-      ) {
-        const login = params.email.toLowerCase().trim();
-        const legacySecret: string | null = await ctx.runQuery(
-          internal.users._getLegacyPasswordHash,
-          { login },
-        );
-        if (legacySecret !== null) {
-          const valid = await new Scrypt().verify(
-            legacySecret,
-            params.password,
+  options: {
+    ...baseWithOptions.options,
+    authorize: async (
+      params: Parameters<typeof basePassword.authorize>[0],
+      ctx: Parameters<typeof basePassword.authorize>[1],
+    ) => {
+      if (params.flow === "signIn") {
+        // Weryfikujemy starsze hashe Scrypt w Action (brak limitu 1s mutacji),
+        // a po poprawnej weryfikacji migrujemy je na szybki PBKDF2-SHA256.
+        if (
+          typeof params.email === "string" &&
+          typeof params.password === "string"
+        ) {
+          const login = params.email.toLowerCase().trim();
+          const legacySecret: string | null = await ctx.runQuery(
+            internal.users._getLegacyPasswordHash,
+            { login },
           );
-          if (!valid) {
-            throw new Error("Invalid credentials");
+          if (legacySecret !== null) {
+            const valid = await new Scrypt().verify(
+              legacySecret,
+              params.password,
+            );
+            if (!valid) {
+              throw new Error("Invalid credentials");
+            }
+            await modifyAccountCredentials(ctx, {
+              provider: "password",
+              account: { id: login, secret: params.password },
+            });
           }
-          await modifyAccountCredentials(ctx, {
-            provider: "password",
-            account: { id: login, secret: params.password },
-          });
         }
       }
-    }
-    return await basePassword.authorize(params, ctx);
+      return await baseWithOptions.options.authorize(params, ctx);
+    },
   },
-};
+} as typeof basePassword;
 
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [passwordProvider],
