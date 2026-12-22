@@ -217,6 +217,20 @@ export const _internalFindByLogin = internalQuery({
   },
 });
 
+export const _hasLegacyPasswordHash = internalQuery({
+  args: { login: v.string() },
+  handler: async (ctx, args) => {
+    const account = await ctx.db
+      .query("authAccounts")
+      .withIndex("providerAndAccountId", (q) =>
+        q.eq("provider", "password").eq("providerAccountId", args.login),
+      )
+      .unique();
+    if (!account || !account.secret) return false;
+    return !account.secret.startsWith("pbkdf2_sha256$");
+  },
+});
+
 /**
  * Admin zmienia rolę usera.
  */
