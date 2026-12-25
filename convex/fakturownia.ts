@@ -12,6 +12,10 @@ import { api, internal } from "./_generated/api";
 import { encrypt, decrypt } from "./lib/crypto";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUser, userIdentifier } from "./lib/auth";
+import {
+  resolveBillingIdentity,
+  type ResolvedBillingIdentity,
+} from "./lib/clientIdentity";
 
 function getEnvApiToken(): string | null {
   const t = process.env.FAKTUROWNIA_API_TOKEN?.trim();
@@ -123,7 +127,11 @@ async function resolveSubdomain(ctx: Pick<ActionCtx, "runQuery">): Promise<strin
   return row?.subdomain?.trim() ? row.subdomain.trim().toLowerCase() : null;
 }
 
-function buyerStreet(client: Doc<"clients">): string {
+function buyerStreet(client: {
+  street?: string;
+  buildingNumber?: string;
+  apartmentNumber?: string;
+}): string {
   const base = [client.street, client.buildingNumber].filter(Boolean).join(" ");
   if (client.apartmentNumber) {
     return base ? `${base}/${client.apartmentNumber}` : client.apartmentNumber;
@@ -323,40 +331,38 @@ function validateNip(nip: string): boolean {
   return sum % 11 === parseInt(digits[9], 10);
 }
 
-function validateClientForFakturownia(client: Doc<"clients">): void {
-  const isBusinessClient = client.clientType === "business";
-
-  if (isBusinessClient) {
-    if (!client.companyName?.trim()) {
+function validateClientForFakturownia(billing: ResolvedBillingIdentity): void {
+  if (billing.isBusiness) {
+    if (!billing.companyName?.trim()) {
       throw new Error("Klient biznesowy musi mieć podaną nazwę firmy — uzupełnij dane w CRM.");
     }
   } else {
-    const buyerName = `${client.firstName} ${client.lastName}`.trim();
+    const buyerName = `${billing.firstName} ${billing.lastName}`.trim();
     if (!buyerName) {
       throw new Error("Klient musi mieć imię lub nazwisko — uzupełnij dane w CRM.");
     }
   }
 
-  if (client.email) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(client.email)) {
+  if (billing.email) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billing.email)) {
       throw new Error(
-        `Adres e-mail klienta jest nieprawidłowy: "${client.email}". Popraw w karcie klienta.`,
+        `Adres e-mail klienta jest nieprawidłowy: "${billing.email}". Popraw w karcie klienta.`,
       );
     }
   }
 
-  if (client.postalCode) {
-    if (!/^\d{2}-\d{3}$/.test(client.postalCode)) {
+  if (billing.postalCode) {
+    if (!/^\d{2}-\d{3}$/.test(billing.postalCode)) {
       throw new Error(
-        `Kod pocztowy ma nieprawidłowy format: "${client.postalCode}" (oczekiwany: XX-XXX). Popraw w karcie klienta.`,
+        `Kod pocztowy ma nieprawidłowy format: "${billing.postalCode}" (oczekiwany: XX-XXX). Popraw dane klienta/zlecenia.`,
       );
     }
   }
 
-  if (client.nip) {
-    if (!validateNip(client.nip)) {
+  if (billing.nip) {
+    if (!validateNip(billing.nip)) {
       throw new Error(
-        `NIP "${client.nip}" jest nieprawidłowy (błędna suma kontrolna lub format). Popraw w karcie klienta.`,
+        `NIP "${billing.nip}" jest nieprawidłowy (błędna suma kontrolna lub format). Popraw dane klienta/zlecenia.`,
       );
     }
   }
@@ -428,7 +434,8 @@ export const pushOrderEstimate = action({
 
     const client = await ctx.runQuery(api.clients.getById, { clientId: order.clientId });
     if (!client) throw new Error("Klient nie znaleziony");
-    validateClientForFakturownia(client);
+    const billing = resolveBillingIdentity(client, order);
+    validateClientForFakturownia(billing);
 
     const { items } = await ctx.runQuery(api.orderLineItems.listByOrder, {
       orderId: args.orderId,
@@ -437,11 +444,11 @@ export const pushOrderEstimate = action({
 
     const today = new Date().toISOString().slice(0, 10);
     const oid = `adkokna-${args.orderId}`;
-    const isBusinessClient = client.clientType === "business" && !!client.companyName;
+    const isBusinessClient = billing.isBusiness && !!billing.companyName;
     const buyerName = isBusinessClient
-      ? client.companyName!
-      : `${client.firstName} ${client.lastName}`.trim();
-    const street = buyerStreet(client);
+      ? billing.companyName!
+      : `${billing.firstName} ${billing.lastName}`.trim();
+    const street = buyerStreet(billing);
 
     const fakturowniaNumber = formatFakturowniaOrderNumber(order.name);
     const orderLabel = fakturowniaNumber ?? oid;
@@ -466,16 +473,16 @@ export const pushOrderEstimate = action({
       payment_type: "transfer",
       client_id: -1,
       buyer_name: buyerName,
-      buyer_first_name: client.firstName,
-      buyer_last_name: client.lastName,
-      buyer_email: client.email ?? "",
-      buyer_phone: client.phone ?? "",
+      buyer_first_name: billing.firstName,
+      buyer_last_name: billing.lastName,
+      buyer_email: billing.email ?? "",
+      buyer_phone: billing.phone ?? "",
       buyer_street: street,
-      buyer_post_code: client.postalCode ?? "",
-      buyer_city: client.city ?? "",
+      buyer_post_code: billing.postalCode ?? "",
+      buyer_city: billing.city ?? "",
       buyer_country: "PL",
-      buyer_company: isBusinessClient ? "1" : (client.nip ? "1" : "0"),
-      ...(client.nip ? { buyer_tax_no: client.nip } : {}),
+      buyer_company: isBusinessClient ? "1" : billing.nip ? "1" : "0",
+      ...(billing.nip ? { buyer_tax_no: billing.nip } : {}),
       oid,
       ...(fakturowniaNumber ? { number: fakturowniaNumber } : {}),
       description: `Dotyczy: ${orderLabel}`,

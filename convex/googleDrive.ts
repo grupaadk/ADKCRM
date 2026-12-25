@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { query, mutation, action, internalMutation, internalAction, internalQuery } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { encrypt, decrypt } from "./lib/crypto";
+import { formatClientFolderName, resolveBillingIdentity } from "./lib/clientIdentity";
 import { getAuthUserId } from "@convex-dev/auth/server";
 
 async function requireUserIdentifierInAction(ctx: ActionCtx): Promise<string> {
@@ -2516,11 +2517,14 @@ export const copyTemplate = action({
         }
       }
 
-      // Build file name from pattern
+      // Build file name from pattern (uwzględnia nadpisanie danych nabywcy na zleceniu)
+      const billing = resolveBillingIdentity(client, order);
       let fileName = template.fileNamePattern;
-      fileName = fileName.replace("{{firstName}}", client.firstName);
-      fileName = fileName.replace("{{lastName}}", client.lastName);
-      fileName = fileName.replace("{{city}}", client.city ?? "");
+      fileName = fileName.replace("{{firstName}}", billing.firstName);
+      fileName = fileName.replace("{{lastName}}", billing.lastName);
+      fileName = fileName.replace("{{companyName}}", billing.companyName ?? billing.displayName);
+      fileName = fileName.replace("{{nip}}", billing.nip ?? "");
+      fileName = fileName.replace("{{city}}", billing.city ?? client.city ?? "");
       fileName = fileName.replace(
         "{{date}}",
         new Date().toISOString().slice(0, 10),
@@ -3497,12 +3501,10 @@ export const generateOfferPdf = action({
     const dd = String(now.getDate()).padStart(2, "0");
     const dateYMD = `${yyyy}-${mm}-${dd}`;
 
-    // Rozpoznanie klienta biznesowego / firmy
-    const isBusiness =
-      client?.clientType === "business" ||
-      Boolean(client?.companyName?.trim()) ||
-      Boolean(client?.nip?.trim());
-    const companyName = client?.companyName?.trim() || (client?.nip ? `Firma ${client.nip}` : "Firma");
+    // Rozpoznanie klienta biznesowego / firmy (oparte o clientType — nie o resztkowe companyName/nip)
+    const billing = client ? resolveBillingIdentity(client) : null;
+    const isBusiness = billing ? billing.isBusiness : false;
+    const companyName = billing?.companyName || (billing?.nip ? `Firma ${billing.nip}` : "Firma");
 
     // Lokalizacja inwestycji: Miejscowość (lub ulica + miejscowość)
     const investmentLoc = (
@@ -5008,8 +5010,14 @@ export const renameClientAssets = internalAction({
   handler: async (ctx, args) => {
     const { oldFirstName, oldLastName, newFirstName, newLastName, clientFolderId, clientId } = args;
 
-    // 1. Przemianuj folder klienta
-    const newFolderName = args.newFolderName ?? `${newFirstName}_${newLastName}`;
+    // 1. Przemianuj folder klienta (spójna konwencja Nazwisko_Imię dla osób prywatnych)
+    const newFolderName =
+      args.newFolderName ??
+      formatClientFolderName({
+        clientType: "individual",
+        firstName: newFirstName,
+        lastName: newLastName,
+      });
     try {
       await renameDriveItem(ctx, clientFolderId, newFolderName);
     } catch (error) {
@@ -5039,10 +5047,14 @@ export const renameClientAssets = internalAction({
           );
           if (!fileData.name) continue;
 
-          // Zastąp stare imię i nazwisko nowymi
-          const newName = fileData.name
-            .replaceAll(oldFirstName, newFirstName)
-            .replaceAll(oldLastName, newLastName);
+          // Zastąp stare imię i nazwisko nowymi (pomijając puste ciągi)
+          let newName = fileData.name;
+          if (oldFirstName && oldFirstName !== newFirstName) {
+            newName = newName.replaceAll(oldFirstName, newFirstName);
+          }
+          if (oldLastName && oldLastName !== newLastName) {
+            newName = newName.replaceAll(oldLastName, newLastName);
+          }
 
           if (newName !== fileData.name) {
             await renameDriveItem(ctx, fileId, newName);

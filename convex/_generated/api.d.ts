@@ -46,6 +46,7 @@ import type * as jotformAdmin from "../jotformAdmin.js";
 import type * as jotformInternal from "../jotformInternal.js";
 import type * as kanban from "../kanban.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_clientIdentity from "../lib/clientIdentity.js";
 import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_phone from "../lib/phone.js";
 import type * as lib_sentry from "../lib/sentry.js";
@@ -129,6 +130,7 @@ declare const fullApi: ApiFromModules<{
   jotformInternal: typeof jotformInternal;
   kanban: typeof kanban;
   "lib/auth": typeof lib_auth;
+  "lib/clientIdentity": typeof lib_clientIdentity;
   "lib/crypto": typeof lib_crypto;
   "lib/phone": typeof lib_phone;
   "lib/sentry": typeof lib_sentry;

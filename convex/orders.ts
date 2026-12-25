@@ -2384,4 +2384,79 @@ export const updateServiceConfigurations = mutation({
   },
 });
 
+// Ustawienie lub wyczyszczenie nadpisania typu klienta / danych nabywcy wyłącznie dla konkretnego zlecenia
+export const updateBillingOverride = mutation({
+  args: {
+    orderId: v.id("orders"),
+    billingOverride: v.union(
+      v.null(),
+      v.object({
+        clientType: v.union(v.literal("individual"), v.literal("business")),
+        companyName: v.optional(v.string()),
+        nip: v.optional(v.string()),
+        street: v.optional(v.string()),
+        buildingNumber: v.optional(v.string()),
+        apartmentNumber: v.optional(v.string()),
+        postalCode: v.optional(v.string()),
+        city: v.optional(v.string()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const userId = userIdentifier(user);
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order) {
+      throw new ConvexError("Nie znaleziono zlecenia");
+    }
+
+    const previousOverride = order.billingOverride ?? null;
+
+    if (args.billingOverride === null) {
+      await ctx.db.patch(args.orderId, { billingOverride: undefined });
+      await ctx.db.insert("clientEvents", {
+        clientId: order.clientId,
+        orderId: args.orderId,
+        type: "order_billing_updated",
+        details: {
+          mode: "cleared",
+          previous: previousOverride,
+          next: null,
+        },
+        performedBy: userId,
+      });
+      return;
+    }
+
+    const normalized = {
+      clientType: args.billingOverride.clientType,
+      companyName: args.billingOverride.companyName?.trim() || undefined,
+      nip: args.billingOverride.nip?.trim() || undefined,
+      street: args.billingOverride.street?.trim() || undefined,
+      buildingNumber: args.billingOverride.buildingNumber?.trim() || undefined,
+      apartmentNumber: args.billingOverride.apartmentNumber?.trim() || undefined,
+      postalCode: args.billingOverride.postalCode?.trim() || undefined,
+      city: args.billingOverride.city?.trim() || undefined,
+    };
+
+    if (normalized.clientType === "business" && !normalized.companyName) {
+      throw new ConvexError("Nazwa firmy jest wymagana przy realizacji zlecenia na firmę");
+    }
+
+    await ctx.db.patch(args.orderId, { billingOverride: normalized });
+    await ctx.db.insert("clientEvents", {
+      clientId: order.clientId,
+      orderId: args.orderId,
+      type: "order_billing_updated",
+      details: {
+        mode: "override",
+        previous: previousOverride,
+        next: normalized,
+      },
+      performedBy: userId,
+    });
+  },
+});
+
 

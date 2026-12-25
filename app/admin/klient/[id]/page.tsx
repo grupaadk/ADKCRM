@@ -23,6 +23,7 @@ import {
 import { StatusPill, CrmAvatar, fmtDate, CrmEmptyState } from "@/components/crm-ui";
 import DocumentProgressTiles, { DocumentColumnHeader } from "./DocumentProgressTiles";
 import NewOrderModal from "./NewOrderModal";
+import ChangeClientTypeModal from "./ChangeClientTypeModal";
 
 type Tab = "zlecenia" | "szanse" | "notatki";
 
@@ -57,9 +58,12 @@ export default function ClientDetailPage({
   const [activeTab, setActiveTab] = useState<Tab>("zlecenia");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showNewOrderModal, setShowNewOrderModal] = useState(false);
+  const [showChangeTypeModal, setShowChangeTypeModal] = useState(false);
   const [showNewOppModal, setShowNewOppModal] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [nipLoading, setNipLoading] = useState(false);
+  const [nipStatus, setNipStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const client = useQuery(api.clients.getById, { clientId });
   const orders = useQuery(api.orders.listByClient, { clientId });
@@ -67,6 +71,7 @@ export default function ClientDetailPage({
   const updateClient = useMutation(api.clients.update);
   const deleteClient = useAction(api.clients.deleteClient);
   const createClientFolder = useAction(api.googleDrive.createClientFolder);
+  const lookupNip = useAction(api.whitelist.lookupNip);
 
   if (client === undefined) {
     return (
@@ -85,8 +90,56 @@ export default function ClientDetailPage({
     );
   }
 
+  async function fetchCompanyDataByNip(rawNip: string) {
+    const trimmed = rawNip.trim();
+    const digits = trimmed.replace(/[\s-]/g, "");
+    if (!/^\d{10}$/.test(digits)) {
+      setNipStatus({ kind: "error", text: "Podaj poprawny 10-cyfrowy NIP." });
+      return;
+    }
+    setNipLoading(true);
+    setNipStatus(null);
+    try {
+      const data = await lookupNip({ nip: digits });
+      await updateClient({
+        clientId,
+        nip: digits,
+        companyName: data.companyName || null,
+        street: data.street || null,
+        buildingNumber: data.buildingNumber || null,
+        apartmentNumber: data.apartmentNumber || null,
+        postalCode: data.postalCode || null,
+        city: data.city || null,
+      });
+      setNipStatus({
+        kind: "ok",
+        text: `Pobrano dane firmy: ${data.companyName}`,
+      });
+    } catch (err) {
+      setNipStatus({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Nie udało się pobrać danych firmy po NIP.",
+      });
+    } finally {
+      setNipLoading(false);
+    }
+  }
+
   function handleFieldSave(field: string, value: string) {
-    void updateClient({ clientId, [field]: value.trim() ? value.trim() : null });
+    const trimmed = value.trim();
+    void updateClient({ clientId, [field]: trimmed ? trimmed : null });
+
+    if (field === "nip" && client?.clientType === "business") {
+      const digits = trimmed.replace(/[\s-]/g, "");
+      if (/^\d{10}$/.test(digits) && digits !== (client.nip ?? "").replace(/[\s-]/g, "")) {
+        void fetchCompanyDataByNip(digits);
+      } else if (!trimmed) {
+        setNipStatus(null);
+      }
+    }
   }
 
   function handleAddressSelect(address: AddressData) {
@@ -243,6 +296,10 @@ export default function ClientDetailPage({
             </button>
           )}
 
+          <button onClick={() => setShowChangeTypeModal(true)} className="btn" style={{ fontSize: 12 }}>
+            {client.clientType === "business" ? "Zmień na prywatny" : "Zmień na firmę"}
+          </button>
+
           <div style={{ flex: 1 }} />
 
           <button
@@ -273,7 +330,32 @@ export default function ClientDetailPage({
                   <div style={{ gridColumn: "1 / -1" }}>
                     <InlineEdit label="Nazwa firmy" value={client.companyName ?? ""} onSave={(v) => handleFieldSave("companyName", v)} placeholder="brak" />
                   </div>
-                  <InlineEdit label="NIP" value={client.nip ?? ""} onSave={(v) => handleFieldSave("nip", v)} placeholder="brak" />
+                  <div style={{ display: "flex", alignItems: "flex-end", gap: 8, gridColumn: "1 / -1", flexWrap: "wrap" }}>
+                    <div style={{ minWidth: 180 }}>
+                      <InlineEdit label="NIP" value={client.nip ?? ""} onSave={(v) => handleFieldSave("nip", v)} placeholder="brak" />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 12, height: 32 }}
+                      disabled={nipLoading || !(client.nip ?? "").replace(/[\s-]/g, "")}
+                      onClick={() => void fetchCompanyDataByNip(client.nip ?? "")}
+                      title="Pobierz nazwę firmy i adres z rejestru MF/GUS po numerze NIP"
+                    >
+                      {nipLoading ? "Pobieranie…" : "Pobierz dane po NIP"}
+                    </button>
+                    {nipStatus && (
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: nipStatus.kind === "ok" ? "var(--good, #15803d)" : "var(--bad)",
+                          paddingBottom: 6,
+                        }}
+                      >
+                        {nipStatus.kind === "ok" ? `✓ ${nipStatus.text}` : nipStatus.text}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
               <div style={{ gridColumn: "1 / -1", borderTop: "1px solid var(--line)", paddingTop: 16 }}>
@@ -620,6 +702,14 @@ export default function ClientDetailPage({
         />
       )}
 
+
+      {/* Change Client Type Modal */}
+      {showChangeTypeModal && (
+        <ChangeClientTypeModal
+          client={client}
+          onClose={() => setShowChangeTypeModal(false)}
+        />
+      )}
 
       {/* Delete confirm modal */}
       {showDeleteConfirm && (

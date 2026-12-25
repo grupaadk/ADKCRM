@@ -374,6 +374,21 @@ export default defineSchema({
       advance2Pct: v.optional(v.number()),
     })),
 
+    // Nadpisanie typu klienta / danych nabywcy wyłącznie dla tego zlecenia
+    // (np. klient prywatny realizujący konkretne zlecenie na firmę).
+    billingOverride: v.optional(
+      v.object({
+        clientType: v.union(v.literal("individual"), v.literal("business")),
+        companyName: v.optional(v.string()),
+        nip: v.optional(v.string()),
+        street: v.optional(v.string()),
+        buildingNumber: v.optional(v.string()),
+        apartmentNumber: v.optional(v.string()),
+        postalCode: v.optional(v.string()),
+        city: v.optional(v.string()),
+      }),
+    ),
+
     // Fakturownia (zamówienie = estimate + faktury zaliczkowa / końcowa)
     fakturownia: v.optional(fakturowniaOrderLink),
   })

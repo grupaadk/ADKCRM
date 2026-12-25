@@ -101,7 +101,7 @@ export const lookupNip = action({
     }
 
     const date = new Date().toISOString().split("T")[0];
-    const url = `https://wl-api.mf.gov.pl/api/search/nip/${cleanNip}?date=${date}`;
+    const url = `https://wykazpodatnikowvat.mf.gov.pl/api/search/nip/${cleanNip}?date=${date}`;
 
     let res: Response;
     try {

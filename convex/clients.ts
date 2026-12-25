@@ -4,6 +4,7 @@ import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { requireUser, userIdentifier } from "./lib/auth";
 import { normalizePhoneForDb } from "./lib/phone";
+import { formatClientFolderName } from "./lib/clientIdentity";
 import { resolveStatuses, type StatusDef } from "../lib/statuses";
 import {
   isStageVisibleToClient,
@@ -192,7 +193,7 @@ export const update = mutation({
     }
     if (Object.keys(filtered).length === 0) return;
 
-    // Pobierz stare dane przed zapisem (potrzebne do rename w Drive)
+    // Pobierz stare dane przed zapisem (potrzebne do rename w Drive i audytu)
     const oldClient = await ctx.db.get(clientId);
 
     await ctx.db.patch(clientId, filtered);
@@ -204,39 +205,62 @@ export const update = mutation({
       performedBy: userId,
     });
 
-    // Jeśli zmieniono dane identyfikujące i klient ma folder w Drive — zaplanuj rename
-    if (oldClient?.clientFolderId) {
-      const isBusinessClient = (args.clientType ?? oldClient.clientType) === "business";
-      const newFirstName = args.firstName ?? oldClient.firstName;
-      const newLastName = args.lastName ?? oldClient.lastName;
+    if (oldClient) {
+      const nextClientType =
+        args.clientType !== undefined ? args.clientType : oldClient.clientType;
+      const nextFirstName =
+        args.firstName === null
+          ? ""
+          : args.firstName ?? oldClient.firstName;
+      const nextLastName =
+        args.lastName === null
+          ? ""
+          : args.lastName ?? oldClient.lastName;
+      const nextCompanyName =
+        args.companyName === null
+          ? undefined
+          : args.companyName ?? oldClient.companyName;
 
-      if (isBusinessClient) {
-        // Dla firmy: rename gdy zmienia się companyName
-        const newCompanyName = args.companyName ?? oldClient.companyName;
-        const companyNameChanged = newCompanyName && newCompanyName !== oldClient.companyName;
-        if (companyNameChanged) {
-          await ctx.scheduler.runAfter(0, internal.googleDrive.renameClientAssets, {
-            clientId,
-            oldFirstName: oldClient.firstName,
-            oldLastName: oldClient.lastName,
-            newFirstName,
-            newLastName,
-            clientFolderId: oldClient.clientFolderId,
-            newFolderName: newCompanyName,
-          });
-        }
-      } else {
-        // Dla klienta indywidualnego: rename gdy zmienia się imię lub nazwisko
+      const oldFolderName = formatClientFolderName(oldClient);
+      const newFolderName = formatClientFolderName({
+        clientType: nextClientType,
+        firstName: nextFirstName,
+        lastName: nextLastName,
+        companyName: nextCompanyName,
+      });
+
+      const oldType = oldClient.clientType === "business" ? "business" : "individual";
+      const newType = nextClientType === "business" ? "business" : "individual";
+      if (args.clientType !== undefined && oldType !== newType) {
+        await ctx.db.insert("clientEvents", {
+          clientId,
+          type: "client_type_changed",
+          details: {
+            from: oldType,
+            to: newType,
+            oldFolderName,
+            newFolderName,
+            companyName: nextCompanyName,
+          },
+          performedBy: userId,
+        });
+      }
+
+      // Jeśli zmieniła się wyliczona nazwa folderu lub imię/nazwisko i klient ma folder w Drive — zaplanuj rename
+      if (oldClient.clientFolderId) {
+        const folderNameChanged = oldFolderName !== newFolderName;
         const nameChanged =
-          newFirstName !== oldClient.firstName || newLastName !== oldClient.lastName;
-        if (nameChanged) {
+          nextFirstName !== oldClient.firstName || nextLastName !== oldClient.lastName;
+
+        if (folderNameChanged || (newType !== "business" && nameChanged)) {
           await ctx.scheduler.runAfter(0, internal.googleDrive.renameClientAssets, {
             clientId,
             oldFirstName: oldClient.firstName,
             oldLastName: oldClient.lastName,
-            newFirstName,
-            newLastName,
+            newFirstName: nextFirstName,
+            newLastName: nextLastName,
             clientFolderId: oldClient.clientFolderId,
+            newFolderName,
           });
         }
       }
@@ -335,10 +359,7 @@ export const tryAcquireClientFolderLock = internalMutation({
       clientFolderLockUntil: lockUntil,
     });
 
-    const clientFolderName =
-      client.clientType === "business" && client.companyName
-        ? client.companyName
-        : `${client.lastName}_${client.firstName}`;
+    const clientFolderName = formatClientFolderName(client);
 
     return {
       status: "acquired" as const,

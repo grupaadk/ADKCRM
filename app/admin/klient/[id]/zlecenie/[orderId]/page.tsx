@@ -16,6 +16,7 @@ import { formatLocalDateInput, parseLocalDateInput } from "@/lib/dateUtils";
 import ComplaintTab from "./ComplaintTab";
 import OrderDriveBrowser from "./OrderDriveBrowser";
 import OrderDriveFilePicker, { type SelectedFileItem } from "./OrderDriveFilePicker";
+import OrderBillingModal from "./OrderBillingModal";
 import SupplierOrderStepper from "./SupplierOrderStepper";
 import SupplierOrderDetailsSidebar, {
   type SupplierOrderThreadSection,
@@ -1822,6 +1823,7 @@ export default function OrderDetailPage({
   const [sendingAddress, setSendingAddress] = useState(false);
   const [smsError, setSmsError] = useState<string | null>(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [showBillingModal, setShowBillingModal] = useState(false);
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [expenseSearch, setExpenseSearch] = useState("");
@@ -3075,6 +3077,32 @@ export default function OrderDetailPage({
               }}
             >
               ↻
+            </button>
+            <button
+              type="button"
+              title="Ustaw typ klienta / dane nabywcy wyłącznie dla tego zlecenia"
+              onClick={() => setShowBillingModal(true)}
+              style={{
+                background: order.billingOverride?.clientType === "business"
+                  ? "rgba(15, 23, 42, 0.85)"
+                  : "rgba(255,255,255,0.45)",
+                border: "1px solid rgba(0,0,0,0.18)",
+                borderRadius: 6,
+                padding: "2px 8px",
+                cursor: "pointer",
+                fontSize: 11,
+                fontWeight: 600,
+                lineHeight: 1.4,
+                color: order.billingOverride?.clientType === "business" ? "#fff" : "#000",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                marginLeft: 6,
+              }}
+            >
+              {order.billingOverride?.clientType === "business"
+                ? `Firma: ${order.billingOverride.companyName || "nadpisane"}`
+                : "Dane nabywcy"}
             </button>
           </div>
 
@@ -9060,6 +9088,14 @@ export default function OrderDetailPage({
             </button>
           </div>
         </div>
+      )}
+
+      {showBillingModal && client && (
+        <OrderBillingModal
+          client={client}
+          order={order}
+          onClose={() => setShowBillingModal(false)}
+        />
       )}
     </div>
   );
