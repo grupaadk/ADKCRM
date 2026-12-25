@@ -133,4 +133,63 @@ describe("ServiceTrips module", () => {
     expect(renamedClosed?.status).toBe("closed");
     expect(renamedClosed?.name).toBe("SERWIS — archiwum");
   });
+
+  test("syncs complaint serviceDate with trip date on assign, trip update, manual edit, and clears on unassign", async () => {
+    const t = convexTest(schema, modules);
+    const adminId = await t.run(async (ctx) => {
+      return await ctx.db.insert("users", {
+        email: "wojtek@example.com",
+        displayName: "Wojtek",
+        role: "admin",
+        isActive: true,
+      });
+    });
+    const tUser = t.withIdentity({ subject: adminId });
+    const clientId = await tUser.mutation(api.clients.create, {
+      firstName: "Barbara",
+      lastName: "Zielińska",
+    });
+
+    const tripDate1 = Date.UTC(2027, 0, 28); // 28.01.2027
+    const tripDate2 = Date.UTC(2027, 1, 4);  // 04.02.2027
+    const oldComplaintDate = Date.UTC(2027, 1, 17); // 17.02.2027
+
+    const tripId = await tUser.mutation(api.serviceTrips.create, {
+      name: "4 TYDZIEŃ",
+      date: tripDate1,
+    });
+
+    const complaintId = await tUser.mutation(api.complaints.create, {
+      clientId,
+      startDate: Date.UTC(2027, 0, 10),
+      serviceDate: oldComplaintDate,
+      clientDescription: "Dokończyć folię",
+      createdBy: "wojtek@example.com",
+    });
+
+    // 1. Assign sets complaint serviceDate to trip date
+    await tUser.mutation(api.serviceTrips.assignComplaint, { complaintId, tripId });
+    const afterAssign = await t.run(async (ctx) => ctx.db.get(complaintId));
+    expect(afterAssign?.serviceDate).toBe(tripDate1);
+
+    // 2. Manual updateDetails keeps trip date as source of truth
+    await tUser.mutation(api.complaints.updateDetails, {
+      complaintId,
+      serviceDate: Date.UTC(2027, 2, 15),
+    });
+    const afterManualEdit = await t.run(async (ctx) => ctx.db.get(complaintId));
+    expect(afterManualEdit?.serviceDate).toBe(tripDate1);
+
+    // 3. Updating trip date propagates to assigned complaints
+    await tUser.mutation(api.serviceTrips.update, { tripId, date: tripDate2 });
+    const afterTripUpdate = await t.run(async (ctx) => ctx.db.get(complaintId));
+    expect(afterTripUpdate?.serviceDate).toBe(tripDate2);
+
+    // 4. Unassign clears complaint serviceDate
+    await tUser.mutation(api.serviceTrips.unassignComplaint, { complaintId });
+    const afterUnassign = await t.run(async (ctx) => ctx.db.get(complaintId));
+    expect(afterUnassign?.serviceTripId).toBeUndefined();
+    expect(afterUnassign?.serviceDate).toBeUndefined();
+    expect(afterUnassign?.serviceDateEnd).toBeUndefined();
+  });
 });

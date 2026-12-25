@@ -102,6 +102,22 @@ export const create = mutation({
 });
 
 /** Aktualizacja nazwy i/lub daty wyjazdu */
+/** Przenosi dzień kalendarzowy z `tripDate` na datę serwisu reklamacji (zachowując ewentualną godzinę). */
+function syncDateToTripDay(tripDate: number, existing?: number): number {
+  const target = new Date(tripDate);
+  if (!existing) {
+    return tripDate;
+  }
+  const prev = new Date(existing);
+  const hasTime = prev.getHours() !== 0 || prev.getMinutes() !== 0;
+  if (!hasTime) {
+    return tripDate;
+  }
+  const next = new Date(target);
+  next.setHours(prev.getHours(), prev.getMinutes(), 0, 0);
+  return next.getTime();
+}
+
 export const update = mutation({
   args: {
     tripId: v.id("serviceTrips"),
@@ -120,6 +136,25 @@ export const update = mutation({
     }
     if (args.date !== undefined) patch.date = args.date;
     await ctx.db.patch(args.tripId, patch);
+
+    // Data wyjazdu jest źródłem prawdy — zsynchronizuj wszystkie przypisane reklamacje.
+    if (args.date !== undefined && args.date !== trip.date) {
+      const complaints = await ctx.db
+        .query("complaints")
+        .withIndex("by_service_trip", (q) => q.eq("serviceTripId", args.tripId))
+        .collect();
+
+      for (const c of complaints) {
+        const nextServiceDate = syncDateToTripDay(args.date, c.serviceDate);
+        const nextServiceDateEnd = c.serviceDateEnd
+          ? syncDateToTripDay(args.date, c.serviceDateEnd)
+          : undefined;
+        await ctx.db.patch(c._id, {
+          serviceDate: nextServiceDate,
+          serviceDateEnd: nextServiceDateEnd,
+        });
+      }
+    }
   },
 });
 
@@ -171,18 +206,60 @@ export const assignComplaint = mutation({
     await ctx.db.patch(args.complaintId, {
       serviceTripId: args.tripId,
       serviceTripPosition: maxPosition + 1,
+      serviceDate: syncDateToTripDay(trip.date, complaint.serviceDate),
+      serviceDateEnd: complaint.serviceDateEnd
+        ? syncDateToTripDay(trip.date, complaint.serviceDateEnd)
+        : undefined,
     });
   },
 });
 
-/** Usunięcie reklamacji z wyjazdu */
+/** Usunięcie reklamacji z wyjazdu — czyści również datę serwisu */
 export const unassignComplaint = mutation({
   args: { complaintId: v.id("complaints") },
   handler: async (ctx, args) => {
     await ctx.db.patch(args.complaintId, {
       serviceTripId: undefined,
       serviceTripPosition: undefined,
+      serviceDate: undefined,
+      serviceDateEnd: undefined,
     });
+  },
+});
+
+/** Jednorazowe wyrównanie dat serwisu reklamacji do dat przypisanych wyjazdów */
+export const syncComplaintDatesFromTrips = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trips = await ctx.db.query("serviceTrips").collect();
+    let updatedCount = 0;
+
+    for (const trip of trips) {
+      const complaints = await ctx.db
+        .query("complaints")
+        .withIndex("by_service_trip", (q) => q.eq("serviceTripId", trip._id))
+        .collect();
+
+      for (const c of complaints) {
+        const nextServiceDate = syncDateToTripDay(trip.date, c.serviceDate);
+        const nextServiceDateEnd = c.serviceDateEnd
+          ? syncDateToTripDay(trip.date, c.serviceDateEnd)
+          : undefined;
+
+        if (
+          c.serviceDate !== nextServiceDate ||
+          c.serviceDateEnd !== nextServiceDateEnd
+        ) {
+          await ctx.db.patch(c._id, {
+            serviceDate: nextServiceDate,
+            serviceDateEnd: nextServiceDateEnd,
+          });
+          updatedCount++;
+        }
+      }
+    }
+
+    return { updatedCount };
   },
 });
 

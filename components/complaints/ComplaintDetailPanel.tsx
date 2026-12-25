@@ -294,6 +294,12 @@ export default function ComplaintDetailPanel({ complaintId, onClose }: Props) {
               <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap", flex: 1 }}>
                 <input
                   type="date"
+                  disabled={Boolean(complaint.serviceTripId)}
+                  title={
+                    complaint.serviceTripId
+                      ? "Data serwisu jest ustawiana automatycznie przez przypisany wyjazd serwisowy"
+                      : undefined
+                  }
                   value={complaint.serviceDate ? new Date(complaint.serviceDate).toISOString().slice(0, 10) : ""}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -322,9 +328,11 @@ export default function ComplaintDetailPanel({ complaintId, onClose }: Props) {
                     padding: "4px 8px",
                     borderRadius: 6,
                     border: "1px solid var(--line)",
-                    background: "var(--panel-2)",
+                    background: complaint.serviceTripId ? "var(--panel)" : "var(--panel-2)",
                     color: "var(--text)",
                     fontFamily: "inherit",
+                    opacity: complaint.serviceTripId ? 0.65 : 1,
+                    cursor: complaint.serviceTripId ? "not-allowed" : undefined,
                   }}
                 />
                 <span style={{ fontSize: 11.5, color: "var(--text-mute)" }}>od</span>
@@ -392,7 +400,7 @@ export default function ComplaintDetailPanel({ complaintId, onClose }: Props) {
                     <option key={h} value={h}>{h}</option>
                   ))}
                 </select>
-                {complaint.serviceDate && (
+                {complaint.serviceDate && !complaint.serviceTripId && (
                   <button
                     type="button"
                     onClick={() => updateDetails({ complaintId, serviceDate: undefined, serviceDateEnd: undefined })}
@@ -408,6 +416,11 @@ export default function ComplaintDetailPanel({ complaintId, onClose }: Props) {
                   >
                     ✕
                   </button>
+                )}
+                {complaint.serviceTripId && (
+                  <span style={{ fontSize: 11, color: "var(--text-mute)" }}>
+                    z wyjazdu
+                  </span>
                 )}
               </div>
             </div>

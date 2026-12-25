@@ -212,8 +212,37 @@ export const updateDetails = mutation({
     }
     if (fields.installationTeamId !== undefined) patch.installationTeamId = fields.installationTeamId === null ? undefined : fields.installationTeamId;
     if (fields.startDate !== undefined) patch.startDate = fields.startDate;
-    if ("serviceDate" in fields) patch.serviceDate = fields.serviceDate;
-    if ("serviceDateEnd" in fields) patch.serviceDateEnd = fields.serviceDateEnd;
+    if ("serviceDate" in fields || "serviceDateEnd" in fields) {
+      const existingComplaint = await ctx.db.get(complaintId);
+      const linkedTrip = existingComplaint?.serviceTripId
+        ? await ctx.db.get(existingComplaint.serviceTripId)
+        : null;
+
+      if (linkedTrip) {
+        // Data wyjazdu jest źródłem prawdy — pozwalamy zachować/zmienić tylko godzinę w dniu wyjazdu.
+        const applyTripDay = (val: number | undefined): number | undefined => {
+          if (val === undefined) return undefined;
+          const prev = new Date(val);
+          const next = new Date(linkedTrip.date);
+          if (prev.getHours() !== 0 || prev.getMinutes() !== 0) {
+            next.setHours(prev.getHours(), prev.getMinutes(), 0, 0);
+          }
+          return next.getTime();
+        };
+        if ("serviceDate" in fields) {
+          patch.serviceDate =
+            fields.serviceDate === undefined
+              ? linkedTrip.date
+              : applyTripDay(fields.serviceDate);
+        }
+        if ("serviceDateEnd" in fields) {
+          patch.serviceDateEnd = applyTripDay(fields.serviceDateEnd);
+        }
+      } else {
+        if ("serviceDate" in fields) patch.serviceDate = fields.serviceDate;
+        if ("serviceDateEnd" in fields) patch.serviceDateEnd = fields.serviceDateEnd;
+      }
+    }
     if ("orderId" in fields) patch.orderId = fields.orderId;
     if ("clientId" in fields) patch.clientId = fields.clientId === null ? undefined : fields.clientId;
     if ("customClientName" in fields) patch.customClientName = fields.customClientName;
