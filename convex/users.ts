@@ -72,6 +72,7 @@ export const me = query({
       isActive: user.isActive,
       color: user.color,
       collapsedPanelColumns: user.collapsedPanelColumns ?? [],
+      collapsedDashboardColumns: user.collapsedDashboardColumns ?? [],
     };
   },
 });
@@ -564,6 +565,23 @@ export const setCollapsedPanelColumns = mutation({
       new Set(args.columns.map((c) => c.trim()).filter(Boolean)),
     ).slice(0, 100);
     await ctx.db.patch(currentUser._id, { collapsedPanelColumns: normalized });
+    return normalized;
+  },
+});
+
+/**
+ * Zapisuje listę zwiniętych kolumn na tablicy Kanban (/admin/dashboard) dla zalogowanego usera.
+ */
+export const setCollapsedDashboardColumns = mutation({
+  args: {
+    columns: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const currentUser = await requireUser(ctx);
+    const normalized = Array.from(
+      new Set(args.columns.map((c) => c.trim()).filter(Boolean)),
+    ).slice(0, 100);
+    await ctx.db.patch(currentUser._id, { collapsedDashboardColumns: normalized });
     return normalized;
   },
 });

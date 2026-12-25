@@ -6,7 +6,7 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { DashboardTask } from "@/convex/dashboardTasks";
 import type { Id } from "@/convex/_generated/dataModel";
-import { ExternalLink, Plus, Clock, CalendarDays, CalendarPlus, ChevronRight, ChevronLeft, Lock, Unlock, Flame, Check, Archive, ArchiveRestore, ShoppingBag, ArrowLeft, Trash2, Tag } from "lucide-react";
+import { ExternalLink, Plus, Clock, CalendarDays, CalendarPlus, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Lock, Unlock, Flame, Check, Archive, ArchiveRestore, ShoppingBag, ArrowLeft, Trash2, Tag } from "lucide-react";
 import toast from "react-hot-toast";
 import TaskDrawer from "@/components/TaskDrawer";
 import AddTaskDrawer from "@/components/AddTaskDrawer";
@@ -115,6 +115,22 @@ export default function DashboardClient() {
   const renameColumn = useMutation(api.taskColumns.rename);
   const setColumnSystemType = useMutation(api.taskColumns.setSystemType);
   const removeColumn = useMutation(api.taskColumns.remove);
+  const setCollapsedDashboardColumns = useMutation(api.users.setCollapsedDashboardColumns);
+  const [optimisticCollapsed, setOptimisticCollapsed] = useState<string[] | null>(null);
+  const collapsedColumns = useMemo(
+    () => new Set(optimisticCollapsed ?? me?.collapsedDashboardColumns ?? []),
+    [optimisticCollapsed, me?.collapsedDashboardColumns],
+  );
+  const toggleColumnCollapse = (colId: string) => {
+    const next = new Set(collapsedColumns);
+    if (next.has(colId)) next.delete(colId);
+    else next.add(colId);
+    const nextArr = Array.from(next);
+    setOptimisticCollapsed(nextArr);
+    void setCollapsedDashboardColumns({ columns: nextArr }).finally(() => {
+      setOptimisticCollapsed((prev) => (prev === nextArr ? null : prev));
+    });
+  };
   const [colTitleDraft, setColTitleDraft] = useState("");
   const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -571,6 +587,71 @@ export default function DashboardClient() {
             const isDropTarget = draggedTask != null && dragOverCol === col._id && draggedTask.columnId !== col._id;
             
             const isColDropTarget = dragColId != null && dragColId !== col._id && dragOverColIndex === col._id;
+            const isCollapsed = collapsedColumns.has(col._id);
+
+            if (isCollapsed) {
+              return (
+                <button
+                  key={col._id}
+                  type="button"
+                  onClick={() => toggleColumnCollapse(col._id)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragColId) {
+                      if (dragOverColIndex !== col._id) setDragOverColIndex(col._id);
+                    } else {
+                      if (dragOverCol !== col._id) setDragOverCol(col._id);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.stopPropagation();
+                    if (dragColId) handleColDrop(col._id);
+                    else if (dragId) void handleTaskMove(dragId, col._id);
+                  }}
+                  title={`Rozwiń listę: ${col.title} (${colTasks.length})`}
+                  aria-label={`Rozwiń listę ${col.title}`}
+                  className="flex flex-col items-center gap-2 rounded-xl transition-all duration-150 shrink-0 cursor-pointer"
+                  style={{
+                    width: 42,
+                    minWidth: 42,
+                    padding: "8px 4px",
+                    background: isDropTarget ? "#2e99a1" : "#4abbc3",
+                    border: "1px solid #4abbc3",
+                    color: "#ffffff",
+                  }}
+                >
+                  <ChevronsRight size={14} />
+                  <span
+                    style={{
+                      background: "rgba(255,255,255,0.22)",
+                      borderRadius: 4,
+                      padding: "0px 5px",
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      lineHeight: "16px",
+                    }}
+                  >
+                    {colTasks.length}
+                  </span>
+                  <span
+                    style={{
+                      writingMode: "vertical-rl",
+                      transform: "rotate(180deg)",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      letterSpacing: "0.02em",
+                      whiteSpace: "nowrap",
+                      maxHeight: 180,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {col.title}
+                  </span>
+                </button>
+              );
+            }
             
             return (
               <div
@@ -685,6 +766,30 @@ export default function DashboardClient() {
                       }}>
                         {colTasks.length}
                       </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleColumnCollapse(col._id);
+                        }}
+                        title={`Zwiń listę: ${col.title}`}
+                        aria-label={`Zwiń listę ${col.title}`}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          width: 20,
+                          height: 20,
+                          borderRadius: 4,
+                          border: "none",
+                          background: "rgba(255,255,255,0.22)",
+                          color: "#ffffff",
+                          cursor: "pointer",
+                          padding: 0,
+                        }}
+                      >
+                        <ChevronsLeft size={12} />
+                      </button>
                     </div>
                   </div>
                   {isAdmin && unlockedColId === col._id && (
