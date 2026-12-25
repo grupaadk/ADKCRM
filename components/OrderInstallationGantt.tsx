@@ -126,8 +126,14 @@ export function OrderInstallationGantt({
   const [timelineAnchor, setTimelineAnchor] = useState<number>(() =>
     addDays(normalizeDayStart(Date.now()), -3)
   );
-  const timelineDaysCount = dayWidth === 44 ? 28 : 42;
+  const timelineDaysCount = dayWidth === 44 ? 42 : 60;
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Optymistyczne daty po puszczeniu paska (eliminuje mignięcie / snap-back przed odpowiedzią Convex)
+  const [optimisticDates, setOptimisticDates] = useState<
+    Record<string, { startDate: number; endDate: number }>
+  >({});
 
   // Stan tworzenia nowego etapu
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -168,7 +174,7 @@ export function OrderInstallationGantt({
     setEditNote(editingStage.note ?? "");
   }, [editingStage]);
 
-  // Stan przeciągania / rozciągania paska na Gantcie
+  // Stan przeciągania / rozciągania paska na Gantcie (stabilne listenery przez ref = płynne 60fps)
   const [dragState, setDragState] = useState<{
     stageId: Id<"orderInstallationStages">;
     mode: "move" | "resize-left" | "resize-right";
@@ -177,47 +183,62 @@ export function OrderInstallationGantt({
     origEnd: number;
     previewStart: number;
     previewEnd: number;
+    rawDeltaPx: number;
     hasMoved: boolean;
   } | null>(null);
+  const dragRef = useRef(dragState);
+  dragRef.current = dragState;
+  const isDragging = dragState !== null;
 
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDragging) return;
 
     const handlePointerMove = (e: PointerEvent) => {
-      const dx = e.clientX - dragState.originClientX;
+      const current = dragRef.current;
+      if (!current) return;
+      const dx = e.clientX - current.originClientX;
       const deltaDays = Math.round(dx / dayWidth);
-      const hasMoved = dragState.hasMoved || Math.abs(dx) > 4;
+      const hasMoved = current.hasMoved || Math.abs(dx) > 4;
 
-      let previewStart = dragState.origStart;
-      let previewEnd = dragState.origEnd;
+      let previewStart = current.origStart;
+      let previewEnd = current.origEnd;
 
-      if (dragState.mode === "move") {
-        previewStart = addDays(dragState.origStart, deltaDays);
-        previewEnd = addDays(dragState.origEnd, deltaDays);
-      } else if (dragState.mode === "resize-left") {
-        const candidate = addDays(dragState.origStart, deltaDays);
-        previewStart = Math.min(candidate, dragState.origEnd);
-      } else if (dragState.mode === "resize-right") {
-        const candidate = addDays(dragState.origEnd, deltaDays);
-        previewEnd = Math.max(candidate, dragState.origStart);
+      if (current.mode === "move") {
+        previewStart = addDays(current.origStart, deltaDays);
+        previewEnd = addDays(current.origEnd, deltaDays);
+      } else if (current.mode === "resize-left") {
+        const candidate = addDays(current.origStart, deltaDays);
+        previewStart = Math.min(candidate, current.origEnd);
+      } else if (current.mode === "resize-right") {
+        const candidate = addDays(current.origEnd, deltaDays);
+        previewEnd = Math.max(candidate, current.origStart);
       }
 
-      setDragState((prev) =>
-        prev
-          ? {
-              ...prev,
-              previewStart,
-              previewEnd,
-              hasMoved,
-            }
-          : null
-      );
+      if (
+        previewStart === current.previewStart &&
+        previewEnd === current.previewEnd &&
+        hasMoved === current.hasMoved &&
+        Math.abs(dx - current.rawDeltaPx) < 0.5
+      ) {
+        return;
+      }
+
+      const next = {
+        ...current,
+        previewStart,
+        previewEnd,
+        rawDeltaPx: dx,
+        hasMoved,
+      };
+      dragRef.current = next;
+      setDragState(next);
     };
 
-    const handlePointerUp = () => {
-      const current = dragState;
+    const finishDrag = (cancelled: boolean) => {
+      const current = dragRef.current;
+      dragRef.current = null;
       setDragState(null);
-      if (!current) return;
+      if (!current || cancelled) return;
       if (!current.hasMoved) {
         setEditingStageId(current.stageId);
         return;
@@ -226,21 +247,49 @@ export function OrderInstallationGantt({
         current.previewStart !== current.origStart ||
         current.previewEnd !== current.origEnd
       ) {
+        const stageId = current.stageId;
+        const startDate = current.previewStart;
+        const endDate = current.previewEnd;
+        setOptimisticDates((prev) => ({
+          ...prev,
+          [stageId]: { startDate, endDate },
+        }));
+        setErrorBanner(null);
         void updateStage({
-          stageId: current.stageId,
-          startDate: current.previewStart,
-          endDate: current.previewEnd,
-        });
+          stageId,
+          startDate,
+          endDate,
+        })
+          .catch((err) => {
+            setErrorBanner(
+              err instanceof Error
+                ? err.message
+                : "Nie udało się zapisać nowych dat etapu."
+            );
+          })
+          .finally(() => {
+            setOptimisticDates((prev) => {
+              if (!prev[stageId]) return prev;
+              const next = { ...prev };
+              delete next[stageId];
+              return next;
+            });
+          });
       }
     };
 
-    window.addEventListener("pointermove", handlePointerMove);
+    const handlePointerUp = () => finishDrag(false);
+    const handlePointerCancel = () => finishDrag(true);
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
     };
-  }, [dragState, dayWidth, updateStage]);
+  }, [isDragging, dayWidth, updateStage]);
 
   // Automatyczne wycentrowanie osi czasu przy pierwszym załadowaniu etapów
   const initializedAnchorRef = useRef(false);
@@ -266,13 +315,28 @@ export function OrderInstallationGantt({
       return {
         ts,
         dayNum: d.getDate(),
+        monthKey: `${d.getFullYear()}-${d.getMonth()}`,
         weekdayShort: d.toLocaleDateString("pl-PL", { weekday: "short" }).replace(".", ""),
-        monthLabel: d.toLocaleDateString("pl-PL", { month: "short", year: "numeric" }),
+        monthLabel: d.toLocaleDateString("pl-PL", { month: "long", year: "numeric" }),
         isWeekend: wd === 0 || wd === 6,
         isToday: ts === todayTs,
       };
     });
   }, [timelineAnchor, timelineDaysCount, todayTs]);
+
+  // Grupy miesięcy do osobnego górnego paska (żeby nie nadpisywać dni tygodnia typu WT/PT)
+  const monthSpans = useMemo(() => {
+    const spans: Array<{ key: string; label: string; count: number }> = [];
+    for (const day of timelineDays) {
+      const last = spans[spans.length - 1];
+      if (last && last.key === day.monthKey) {
+        last.count += 1;
+      } else {
+        spans.push({ key: day.monthKey, label: day.monthLabel, count: 1 });
+      }
+    }
+    return spans;
+  }, [timelineDays]);
 
   // Podsumowanie harmonogramu
   const summary = useMemo(() => {
@@ -356,6 +420,32 @@ export function OrderInstallationGantt({
         gap: 14,
       }}
     >
+      {errorBanner && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            padding: "8px 12px",
+            borderRadius: 8,
+            background: "rgba(239, 68, 68, 0.10)",
+            border: "1px solid rgba(239, 68, 68, 0.30)",
+            color: "#b91c1c",
+            fontSize: 12,
+            fontWeight: 600,
+          }}
+        >
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", padding: 2 }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {/* Górny pasek podsumowania i sterowania */}
       <div
         style={{
@@ -934,7 +1024,7 @@ export function OrderInstallationGantt({
             }}
           >
             <div style={{ minWidth: 270 + timelineDays.length * dayWidth }}>
-              {/* Nagłówek osi czasu */}
+              {/* Nagłówek osi czasu (górny pasek miesięcy + dolny pasek dni tygodnia) */}
               <div
                 style={{
                   display: "flex",
@@ -967,11 +1057,35 @@ export function OrderInstallationGantt({
                   <span style={{ fontSize: 10.5, fontWeight: 500 }}>Przeciągnij pasek</span>
                 </div>
 
-                <div style={{ display: "flex" }}>
-                  {timelineDays.map((day, dIdx) => {
-                    const showMonth =
-                      dIdx === 0 || day.dayNum === 1;
-                    return (
+                <div style={{ display: "flex", flexDirection: "column" }}>
+                  {/* Pasek miesięcy */}
+                  <div style={{ display: "flex", borderBottom: "1px solid var(--line)" }}>
+                    {monthSpans.map((span) => (
+                      <div
+                        key={span.key}
+                        style={{
+                          width: span.count * dayWidth,
+                          minWidth: span.count * dayWidth,
+                          borderRight: "1px solid var(--line)",
+                          padding: "3px 8px",
+                          fontSize: 10,
+                          fontWeight: 700,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.04em",
+                          color: "var(--text-mute)",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {span.label}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Pasek dni tygodnia + numer dnia */}
+                  <div style={{ display: "flex" }}>
+                    {timelineDays.map((day) => (
                       <div
                         key={day.ts}
                         style={{
@@ -994,10 +1108,10 @@ export function OrderInstallationGantt({
                             color: day.isToday ? "var(--accent)" : "var(--text-mute)",
                             textTransform: "uppercase",
                             height: 12,
-                            overflow: "hidden",
+                            lineHeight: "12px",
                           }}
                         >
-                          {showMonth ? day.monthLabel : day.weekdayShort}
+                          {day.weekdayShort}
                         </div>
                         <div
                           style={{
@@ -1009,8 +1123,8 @@ export function OrderInstallationGantt({
                           {day.dayNum}
                         </div>
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -1020,8 +1134,13 @@ export function OrderInstallationGantt({
                 const barColor = team?.color || "#0891b2";
                 const statusMeta = STATUS_META[st.status];
                 const isDraggingThis = dragState?.stageId === st._id;
-                const effStart = isDraggingThis ? dragState.previewStart : st.startDate;
-                const effEnd = isDraggingThis ? dragState.previewEnd : st.endDate;
+                const optimistic = optimisticDates[st._id];
+                const effStart = isDraggingThis
+                  ? dragState.previewStart
+                  : optimistic?.startDate ?? st.startDate;
+                const effEnd = isDraggingThis
+                  ? dragState.previewEnd
+                  : optimistic?.endDate ?? st.endDate;
 
                 const offsetDays = diffDays(timelineAnchor, effStart);
                 const durationDays = Math.max(1, diffDays(effStart, effEnd) + 1);
@@ -1202,10 +1321,11 @@ export function OrderInstallationGantt({
                               stageId: st._id,
                               mode: "move",
                               originClientX: e.clientX,
-                              origStart: st.startDate,
-                              origEnd: st.endDate,
-                              previewStart: st.startDate,
-                              previewEnd: st.endDate,
+                              origStart: effStart,
+                              origEnd: effEnd,
+                              previewStart: effStart,
+                              previewEnd: effEnd,
+                              rawDeltaPx: 0,
                               hasMoved: false,
                             });
                           }}
@@ -1224,12 +1344,12 @@ export function OrderInstallationGantt({
                               st.status === "done"
                                 ? "#10b981"
                                 : barColor,
-                            opacity: st.status === "done" ? 0.78 : 0.95,
+                            opacity: st.status === "done" ? 0.78 : isDraggingThis ? 0.9 : 0.95,
                             boxShadow:
                               st.conflicts.length > 0
                                 ? "0 0 0 2px #ef4444, 0 2px 6px rgba(0,0,0,0.16)"
                                 : isDraggingThis
-                                ? "0 6px 16px rgba(0,0,0,0.22)"
+                                ? "0 8px 20px rgba(0,0,0,0.24)"
                                 : "0 1px 3px rgba(0,0,0,0.14)",
                             color: "#ffffff",
                             display: "flex",
@@ -1239,6 +1359,10 @@ export function OrderInstallationGantt({
                             cursor: isDraggingThis ? "grabbing" : "grab",
                             zIndex: isDraggingThis ? 3 : 2,
                             overflow: "hidden",
+                            touchAction: "none",
+                            transition: isDraggingThis
+                              ? "box-shadow 120ms ease"
+                              : "left 160ms cubic-bezier(0.22, 1, 0.36, 1), width 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease",
                           }}
                         >
                           {/* Lewy uchwyt zmiany długości */}
@@ -1251,10 +1375,11 @@ export function OrderInstallationGantt({
                                 stageId: st._id,
                                 mode: "resize-left",
                                 originClientX: e.clientX,
-                                origStart: st.startDate,
-                                origEnd: st.endDate,
-                                previewStart: st.startDate,
-                                previewEnd: st.endDate,
+                                origStart: effStart,
+                                origEnd: effEnd,
+                                previewStart: effStart,
+                                previewEnd: effEnd,
+                                rawDeltaPx: 0,
                                 hasMoved: false,
                               });
                             }}
@@ -1263,8 +1388,9 @@ export function OrderInstallationGantt({
                               left: 0,
                               top: 0,
                               bottom: 0,
-                              width: 8,
+                              width: 10,
                               cursor: "ew-resize",
+                              touchAction: "none",
                             }}
                             title="Przeciągnij, aby zmienić datę startu"
                           />
@@ -1281,7 +1407,9 @@ export function OrderInstallationGantt({
                           >
                             {st.status === "done" && "✓ "}
                             {st.conflicts.length > 0 && "⚠ "}
-                            {dayWidth === 44 && durationDays >= 2
+                            {isDraggingThis
+                              ? `${formatDayShort(effStart)}${durationDays > 1 ? `–${formatDayShort(effEnd)}` : ""}`
+                              : dayWidth === 44 && durationDays >= 3
                               ? `${st.title} (${durationDays}d)`
                               : `${durationDays}d`}
                           </span>
@@ -1296,10 +1424,11 @@ export function OrderInstallationGantt({
                                 stageId: st._id,
                                 mode: "resize-right",
                                 originClientX: e.clientX,
-                                origStart: st.startDate,
-                                origEnd: st.endDate,
-                                previewStart: st.startDate,
-                                previewEnd: st.endDate,
+                                origStart: effStart,
+                                origEnd: effEnd,
+                                previewStart: effStart,
+                                previewEnd: effEnd,
+                                rawDeltaPx: 0,
                                 hasMoved: false,
                               });
                             }}
@@ -1308,8 +1437,9 @@ export function OrderInstallationGantt({
                               right: 0,
                               top: 0,
                               bottom: 0,
-                              width: 8,
+                              width: 10,
                               cursor: "ew-resize",
+                              touchAction: "none",
                             }}
                             title="Przeciągnij, aby zmienić długość etapu"
                           />
@@ -1338,7 +1468,7 @@ export function OrderInstallationGantt({
             <span>
               💡 Przeciągnij pasek w poziomie, aby zmienić daty; chwyć krawędź paska, aby wydłużyć/skrócić; kliknij pasek, aby edytować szczegóły.
             </span>
-            <span>Harmonogram wewnętrzny zlecenia (niezależny od Kalendarza CRM)</span>
+            <span>Zsynchronizowany z Kalendarzem CRM i aplikacją ekipy</span>
           </div>
         </div>
       )}
