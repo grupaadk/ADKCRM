@@ -421,6 +421,15 @@ export const getLinkedOrderEvents = query({
     );
     const clientCityMap = new Map(clients.map((c) => [c._id, c.city]));
 
+    // Pobierz etapy Harmonogramu montażu (Gantt) — jedno źródło prawdy dla terminów montażu
+    const allGanttStages = await ctx.db.query("orderInstallationStages").collect();
+    const ganttStagesByOrder = new Map<string, typeof allGanttStages>();
+    for (const stage of allGanttStages) {
+      const list = ganttStagesByOrder.get(stage.orderId) ?? [];
+      list.push(stage);
+      ganttStagesByOrder.set(stage.orderId, list);
+    }
+
     const results: Array<{
       id: string;
       orderId?: string;
@@ -558,48 +567,74 @@ export const getLinkedOrderEvents = query({
             });
           }
         } else if (field === "projectEndDate") {
-          if (type.linkedInstallationTeamId && order.installationTeamId !== type.linkedInstallationTeamId) {
-            continue;
-          }
-          // Multiple installation dates support
-          if (order.installationDates && order.installationDates.length > 0) {
-            order.installationDates.forEach((inst, idx) => {
-              const dateVal = inst.date;
-              if (dateVal >= args.startDate && dateVal <= args.endDate) {
-                const teamId = inst.installationTeamId ?? type.linkedInstallationTeamId ?? order.installationTeamId;
-                const specificTeam = teamId ? teamMap.get(teamId) : team;
-                const startMins = inst.startMins ?? 480; // 08:00
-                const endMins = inst.endMins ?? 960;   // 16:00
-                const computedStart = dateVal + startMins * 60 * 1000;
-                const computedEnd = dateVal + endMins * 60 * 1000;
-                const hasTime = timeMode === "timed";
+          const ganttStages = ganttStagesByOrder.get(order._id) ?? [];
 
-                results.push({
-                  id: `${type._id}_${order._id}_instDate_${idx}`,
-                  orderId: order._id,
-                  clientId: order.clientId,
-                  clientName,
-                  orderName: order.name,
-                  customText: inst.note ? `${order.customText ? order.customText + " - " : ""}${inst.note}` : order.customText,
-                  investmentCity,
-                  eventTypeId: type._id,
-                  eventTypeName: type.name,
-                  color: type.color,
-                  startDate: hasTime ? computedStart : dateVal,
-                  endDate: hasTime ? computedEnd : undefined,
-                  hasTime,
-                  supplierId: type.linkedSupplierId,
-                  installationTeamId: teamId,
-                  installationTeamName: specificTeam?.name,
-                  installationTeamColor: specificTeam?.color,
-                  field,
-                  installationIndex: idx,
-                  assignedUserId: order.assignedUserId ?? order.assignedUserIds?.[0],
-                  assignedUserIds: order.assignedUserIds ?? (order.assignedUserId ? [order.assignedUserId] : undefined),
-                });
+          if (ganttStages.length > 0) {
+            const sortedStages = [...ganttStages].sort(
+              (a, b) => a.position - b.position || a.startDate - b.startDate,
+            );
+
+            for (const stage of sortedStages) {
+              const teamId = stage.installationTeamId ?? order.installationTeamId;
+              if (type.linkedInstallationTeamId && teamId !== type.linkedInstallationTeamId) {
+                continue;
               }
-            });
-          } else if (order.projectEndDate && order.projectEndDate >= args.startDate && order.projectEndDate <= args.endDate) {
+              const specificTeam = teamId ? teamMap.get(teamId) : team;
+              const startMins = stage.startMins ?? 480; // 08:00
+              const endMins = stage.endMins ?? 960;   // 16:00
+              const hasTime = timeMode === "timed";
+
+              const stageStartDay = new Date(stage.startDate);
+              stageStartDay.setHours(0, 0, 0, 0);
+              const stageEndDay = new Date(Math.max(stage.startDate, stage.endDate));
+              stageEndDay.setHours(0, 0, 0, 0);
+
+              // Każdy dzień etapu wielodniowego jako osobny wpis w Kalendarzu CRM
+              const cursor = new Date(stageStartDay);
+              while (cursor.getTime() <= stageEndDay.getTime()) {
+                const dayTs = cursor.getTime();
+                if (dayTs >= args.startDate && dayTs <= args.endDate) {
+                  const computedStart = dayTs + startMins * 60 * 1000;
+                  const computedEnd = dayTs + endMins * 60 * 1000;
+                  const dayIso = cursor.toISOString().slice(0, 10);
+                  const noteSuffix = stage.note || stage.title;
+
+                  results.push({
+                    id: `${type._id}_${order._id}_gantt_${stage._id}_${dayIso}`,
+                    orderId: order._id,
+                    clientId: order.clientId,
+                    clientName,
+                    orderName: order.name,
+                    customText: noteSuffix
+                      ? `${order.customText ? order.customText + " - " : ""}${noteSuffix}`
+                      : order.customText,
+                    investmentCity,
+                    eventTypeId: type._id,
+                    eventTypeName: type.name,
+                    color: type.color,
+                    startDate: hasTime ? computedStart : dayTs,
+                    endDate: hasTime ? computedEnd : undefined,
+                    hasTime,
+                    supplierId: type.linkedSupplierId,
+                    installationTeamId: teamId,
+                    installationTeamName: specificTeam?.name,
+                    installationTeamColor: specificTeam?.color,
+                    field,
+                    assignedUserId: order.assignedUserId ?? order.assignedUserIds?.[0],
+                    assignedUserIds:
+                      order.assignedUserIds ??
+                      (order.assignedUserId ? [order.assignedUserId] : undefined),
+                  });
+                }
+                cursor.setDate(cursor.getDate() + 1);
+              }
+            }
+          } else if (
+            (!type.linkedInstallationTeamId || order.installationTeamId === type.linkedInstallationTeamId) &&
+            order.projectEndDate &&
+            order.projectEndDate >= args.startDate &&
+            order.projectEndDate <= args.endDate
+          ) {
             let hasTime = false;
             let computedStart = order.projectEndDate;
             if (timeMode === "timed") {

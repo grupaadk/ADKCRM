@@ -669,25 +669,30 @@ export const getScheduleForUser = query({
     );
 
     const orders = await ctx.db.query("orders").collect();
+    const allGanttStages = await ctx.db.query("orderInstallationStages").collect();
+    const ganttStagesByOrder = new Map<string, typeof allGanttStages>();
+    for (const stage of allGanttStages) {
+      const list = ganttStagesByOrder.get(stage.orderId) ?? [];
+      list.push(stage);
+      ganttStagesByOrder.set(stage.orderId, list);
+    }
     const calendarEvents = await ctx.db.query("calendarEvents").collect();
     const clients = await ctx.db.query("clients").collect();
     const clientMap = new Map(clients.map((c) => [c._id, c]));
 
-
-    // Filter orders for target user or target user's team ONLY IF explicit installation dates exist
+    // Filter orders for target user or target user's team ONLY IF Gantt installation stages exist
     const relevantOrders = orders.filter((o) => {
-      const hasExplicitDates = !!(
-        o.installationDates &&
-        o.installationDates.length > 0 &&
-        o.installationDates.some((d) => !!d.date)
-      );
-      if (!hasExplicitDates) return false;
+      const stages = ganttStagesByOrder.get(o._id) ?? [];
+      if (stages.length === 0) return false;
 
       const assignedToUser =
         (o.assignedUserId && matchingUserIds.has(o.assignedUserId)) ||
         o.assignedUserIds?.some((id) => matchingUserIds.has(id)) ||
         (targetUserEmail && o.createdBy?.toLowerCase() === targetUserEmail);
-      const assignedToTeam = team && o.installationTeamId === team._id;
+      const assignedToTeam =
+        team &&
+        (o.installationTeamId === team._id ||
+          stages.some((s) => s.installationTeamId === team._id));
       return args.allUsers || assignedToUser || assignedToTeam;
     });
 
@@ -768,17 +773,36 @@ export const getScheduleForUser = query({
         userColor,
       };
 
-      // Only iterate explicit installation dates added by user
-      if (o.installationDates && o.installationDates.length > 0) {
-        o.installationDates.forEach((instDate, idx) => {
-          if (instDate.date) {
-            formattedOrders.push({
-              ...baseItem,
-              id: `${o._id}_inst_${idx}`,
-              date: instDate.date,
-            });
-          }
-        });
+      // Emit one entry per day from Harmonogram montażu (Gantt)
+      const stages = (ganttStagesByOrder.get(o._id) ?? []).sort(
+        (a, b) => a.position - b.position || a.startDate - b.startDate,
+      );
+      for (const stage of stages) {
+        if (
+          !args.allUsers &&
+          team &&
+          stage.installationTeamId &&
+          stage.installationTeamId !== team._id &&
+          o.installationTeamId !== team._id
+        ) {
+          continue;
+        }
+        const stageStartDay = new Date(stage.startDate);
+        stageStartDay.setHours(0, 0, 0, 0);
+        const stageEndDay = new Date(Math.max(stage.startDate, stage.endDate));
+        stageEndDay.setHours(0, 0, 0, 0);
+
+        const cursor = new Date(stageStartDay);
+        while (cursor.getTime() <= stageEndDay.getTime()) {
+          const dayTs = cursor.getTime();
+          const dayIso = cursor.toISOString().slice(0, 10);
+          formattedOrders.push({
+            ...baseItem,
+            id: `${o._id}_gantt_${stage._id}_${dayIso}`,
+            date: dayTs,
+          });
+          cursor.setDate(cursor.getDate() + 1);
+        }
       }
     });
 

@@ -184,15 +184,56 @@ describe("Order Installation Gantt (convex/installationGantt)", () => {
       installationTeamId: teamId,
     });
 
+    // Przed migracją listByOrder sprawdza tylko orderInstallationStages (wykrywa zlecenie #2)
+    const stagesBeforeMigration = await t.query(api.installationGantt.listByOrder, {
+      orderId: order1Id,
+    });
+    expect(stagesBeforeMigration).toHaveLength(1);
+    expect(stagesBeforeMigration[0].conflicts).toHaveLength(1);
+    expect(
+      stagesBeforeMigration[0].conflicts.some((c) => c.orderId === order2Id && c.source === "gantt"),
+    ).toBe(true);
+
+    // Migracja dryRun — nic nie zapisuje, ale raportuje zlecenie #3
+    const dryRunReport = await t.mutation(api.installationGantt.migrateInstallationDatesToGantt, {
+      dryRun: true,
+    });
+    expect(dryRunReport).toMatchObject({
+      dryRun: true,
+      migratedOrders: 1,
+      createdStages: 1,
+      skippedAlreadyHasGantt: 0,
+    });
+
+    // Faktyczna migracja przenosi termin zlecenia #3 do orderInstallationStages
+    const realReport = await t.mutation(api.installationGantt.migrateInstallationDatesToGantt, {
+      dryRun: false,
+    });
+    expect(realReport).toMatchObject({
+      dryRun: false,
+      migratedOrders: 1,
+      createdStages: 1,
+    });
+
+    // Ponowne uruchomienie jest idempotentne
+    const secondReport = await t.mutation(api.installationGantt.migrateInstallationDatesToGantt, {
+      dryRun: false,
+    });
+    expect(secondReport).toMatchObject({
+      migratedOrders: 0,
+      createdStages: 0,
+      skippedAlreadyHasGantt: 1,
+    });
+
+    // Po migracji kolizje wykrywają zarówno #2 jak i zmigrowane #3 z Gantta
     const stagesOrder1 = await t.query(api.installationGantt.listByOrder, { orderId: order1Id });
     expect(stagesOrder1).toHaveLength(1);
-    // Powinno wykryć 2 kolizje: ze zleceniem #2 (Gantt) oraz #3 (Kalendarz CRM 18.11)
     expect(stagesOrder1[0].conflicts).toHaveLength(2);
     expect(stagesOrder1[0].conflicts.some((c) => c.orderId === order2Id && c.source === "gantt")).toBe(
-      true
+      true,
     );
-    expect(stagesOrder1[0].conflicts.some((c) => c.orderId === order3Id && c.source === "calendar")).toBe(
-      true
+    expect(stagesOrder1[0].conflicts.some((c) => c.orderId === order3Id && c.source === "gantt")).toBe(
+      true,
     );
   });
 });

@@ -84,54 +84,6 @@ export const listByOrder = query({
       );
     }
 
-    // Sprawdź również terminy z Kalendarza CRM (order.installationDates) dla innych zleceń
-    const ordersByTeam = new Map<
-      Id<"installationTeams">,
-      Array<{
-        orderId: Id<"orders">;
-        orderLabel: string;
-        dates: number[];
-      }>
-    >();
-
-    if (teamIds.length > 0) {
-      const teamIdSet = new Set(teamIds);
-      const allOrders = await ctx.db.query("orders").take(500);
-      const clientCache = new Map<Id<"clients">, string>();
-
-      const getOrderLabel = async (o: (typeof allOrders)[number]): Promise<string> => {
-        let clientLabel = clientCache.get(o.clientId);
-        if (!clientLabel) {
-          const client = await ctx.db.get(o.clientId);
-          clientLabel = client
-            ? client.companyName || `${client.firstName} ${client.lastName}`.trim()
-            : "Klient";
-          clientCache.set(o.clientId, clientLabel);
-        }
-        return o.name ? `${clientLabel} (${o.name})` : clientLabel;
-      };
-
-      for (const o of allOrders) {
-        if (o._id === args.orderId || o.status === "archived") continue;
-        if (!o.installationDates || o.installationDates.length === 0) continue;
-
-        for (const inst of o.installationDates) {
-          const tId = inst.installationTeamId ?? o.installationTeamId;
-          if (!tId || !teamIdSet.has(tId) || !inst.date) continue;
-          const label = await getOrderLabel(o);
-          const list = ordersByTeam.get(tId) ?? [];
-          const existing = list.find((entry) => entry.orderId === o._id);
-          const dayTs = normalizeDayStart(inst.date);
-          if (existing) {
-            existing.dates.push(dayTs);
-          } else {
-            list.push({ orderId: o._id, orderLabel: label, dates: [dayTs] });
-          }
-          ordersByTeam.set(tId, list);
-        }
-      }
-    }
-
     const orderLabelCache = new Map<Id<"orders">, string>();
     const resolveOrderLabel = async (oId: Id<"orders">): Promise<string> => {
       const cached = orderLabelCache.get(oId);
@@ -167,22 +119,6 @@ export const listByOrder = query({
                   : `${formatDatePl(other.startDate)}–${formatDatePl(other.endDate)}`,
               source: "gantt",
               stageTitle: other.title,
-            });
-          }
-        }
-
-        const calMatches = ordersByTeam.get(stage.installationTeamId) ?? [];
-        for (const calOrder of calMatches) {
-          const overlappingDays = calOrder.dates.filter((d) => d >= sStart && d <= sEnd);
-          if (overlappingDays.length > 0) {
-            const minD = Math.min(...overlappingDays);
-            const maxD = Math.max(...overlappingDays);
-            conflicts.push({
-              orderId: calOrder.orderId,
-              orderLabel: calOrder.orderLabel,
-              dateLabel:
-                minD === maxD ? formatDatePl(minD) : `${formatDatePl(minD)}–${formatDatePl(maxD)}`,
-              source: "calendar",
             });
           }
         }
@@ -371,6 +307,92 @@ export const removeStage = mutation({
   },
   handler: async (ctx, args) => {
     await ctx.db.delete(args.stageId);
+  },
+});
+
+/**
+ * Jednorazowa, idempotentna migracja istniejących terminów montażu z `orders.installationDates`
+ * do `orderInstallationStages` (Harmonogram montażu Gantt).
+ */
+export const migrateInstallationDatesToGantt = mutation({
+  args: {
+    dryRun: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const dryRun = args.dryRun ?? false;
+    const orders = await ctx.db.query("orders").collect();
+    const now = Date.now();
+
+    let scannedOrders = 0;
+    let migratedOrders = 0;
+    let createdStages = 0;
+    let skippedAlreadyHasGantt = 0;
+    let ordersWithFallbackDate = 0;
+
+    for (const order of orders) {
+      scannedOrders++;
+      const existingStages = await ctx.db
+        .query("orderInstallationStages")
+        .withIndex("by_order", (q) => q.eq("orderId", order._id))
+        .take(1);
+
+      if (existingStages.length > 0) {
+        if (order.installationDates && order.installationDates.length > 0) {
+          skippedAlreadyHasGantt++;
+        }
+        continue;
+      }
+
+      const instDates = order.installationDates?.filter((d) => Boolean(d.date)) ?? [];
+      if (instDates.length === 0) {
+        if (
+          order.projectEndDate ||
+          (order.installationStartDate && order.installationStartDate > 10_000_000)
+        ) {
+          ordersWithFallbackDate++;
+        }
+        continue;
+      }
+
+      migratedOrders++;
+      const status: "planned" | "done" =
+        order.status === "completed" ? "done" : "planned";
+
+      for (let i = 0; i < instDates.length; i++) {
+        const inst = instDates[i];
+        const dayStart = normalizeDayStart(inst.date);
+        const title =
+          inst.note?.trim() ||
+          (instDates.length > 1 ? `Montaż (dzień ${i + 1})` : "Montaż");
+
+        createdStages++;
+        if (!dryRun) {
+          await ctx.db.insert("orderInstallationStages", {
+            orderId: order._id,
+            title,
+            startDate: dayStart,
+            endDate: dayStart,
+            startMins: inst.startMins,
+            endMins: inst.endMins,
+            installationTeamId: inst.installationTeamId ?? order.installationTeamId,
+            status,
+            note: inst.note?.trim() || undefined,
+            position: i,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
+    return {
+      dryRun,
+      scannedOrders,
+      migratedOrders,
+      createdStages,
+      skippedAlreadyHasGantt,
+      ordersWithFallbackDate,
+    };
   },
 });
 
