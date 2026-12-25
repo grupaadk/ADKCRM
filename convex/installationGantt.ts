@@ -6,21 +6,19 @@ const MS_PER_DAY = 86_400_000;
 
 function normalizeDayStart(ts: number): number {
   const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
 function addDays(ts: number, days: number): number {
   const d = new Date(ts);
-  d.setDate(d.getDate() + days);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + days);
 }
 
 function formatDatePl(ts: number): string {
   return new Date(ts).toLocaleDateString("pl-PL", {
     day: "2-digit",
     month: "2-digit",
+    timeZone: "UTC",
   });
 }
 

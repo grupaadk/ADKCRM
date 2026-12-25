@@ -62,17 +62,21 @@ const STATUS_META: Record<
   },
 };
 
+// Wszystkie daty kalendarzowe na Gancie zapisujemy jako północ UTC (Date.UTC),
+// żeby uniknąć przesunięcia o -1 dzień między przeglądarką (UTC+1/+2) a serwerem Convex (UTC).
 function normalizeDayStart(ts: number): number {
   const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+function todayUtcDayTs(): number {
+  const now = new Date();
+  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
 function addDays(ts: number, days: number): number {
   const d = new Date(ts);
-  d.setDate(d.getDate() + days);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + days);
 }
 
 function diffDays(startTs: number, endTs: number): number {
@@ -81,22 +85,23 @@ function diffDays(startTs: number, endTs: number): number {
 
 function tsToDateInput(ts: number): string {
   const d = new Date(ts);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
 function dateInputToTs(str: string): number {
-  if (!str) return normalizeDayStart(Date.now());
+  if (!str) return todayUtcDayTs();
   const [y, m, d] = str.split("-").map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0).getTime();
+  return Date.UTC(y, (m || 1) - 1, d || 1);
 }
 
 function formatDayShort(ts: number): string {
   return new Date(ts).toLocaleDateString("pl-PL", {
     day: "2-digit",
     month: "2-digit",
+    timeZone: "UTC",
   });
 }
 
@@ -124,7 +129,7 @@ export function OrderInstallationGantt({
   const [viewMode, setViewMode] = useState<"gantt" | "list">("gantt");
   const [dayWidth, setDayWidth] = useState<44 | 28>(44);
   const [timelineAnchor, setTimelineAnchor] = useState<number>(() =>
-    addDays(normalizeDayStart(Date.now()), -3)
+    addDays(todayUtcDayTs(), -3)
   );
   const timelineDaysCount = dayWidth === 44 ? 42 : 60;
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
@@ -138,8 +143,8 @@ export function OrderInstallationGantt({
   // Stan tworzenia nowego etapu
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
-  const [newStartDate, setNewStartDate] = useState<number>(() => normalizeDayStart(Date.now()));
-  const [newEndDate, setNewEndDate] = useState<number>(() => normalizeDayStart(Date.now()));
+  const [newStartDate, setNewStartDate] = useState<number>(() => todayUtcDayTs());
+  const [newEndDate, setNewEndDate] = useState<number>(() => todayUtcDayTs());
   const [newStartMins, setNewStartMins] = useState<number>(480);
   const [newEndMins, setNewEndMins] = useState<number>(960);
   const [newTeamId, setNewTeamId] = useState<Id<"installationTeams"> | undefined>(defaultTeamId);
@@ -305,19 +310,19 @@ export function OrderInstallationGantt({
     [installationTeams]
   );
 
-  const todayTs = normalizeDayStart(Date.now());
+  const todayTs = todayUtcDayTs();
 
   const timelineDays = useMemo(() => {
     return Array.from({ length: timelineDaysCount }).map((_, idx) => {
       const ts = addDays(timelineAnchor, idx);
       const d = new Date(ts);
-      const wd = d.getDay();
+      const wd = d.getUTCDay();
       return {
         ts,
-        dayNum: d.getDate(),
-        monthKey: `${d.getFullYear()}-${d.getMonth()}`,
-        weekdayShort: d.toLocaleDateString("pl-PL", { weekday: "short" }).replace(".", ""),
-        monthLabel: d.toLocaleDateString("pl-PL", { month: "long", year: "numeric" }),
+        dayNum: d.getUTCDate(),
+        monthKey: `${d.getUTCFullYear()}-${d.getUTCMonth()}`,
+        weekdayShort: d.toLocaleDateString("pl-PL", { weekday: "short", timeZone: "UTC" }).replace(".", ""),
+        monthLabel: d.toLocaleDateString("pl-PL", { month: "long", year: "numeric", timeZone: "UTC" }),
         isWeekend: wd === 0 || wd === 6,
         isToday: ts === todayTs,
       };

@@ -42,7 +42,7 @@ describe("Order Installation Gantt (convex/installationGantt)", () => {
       return { orderId, teamId };
     });
 
-    const anchor = new Date(2026, 10, 16, 14, 30, 0).getTime();
+    const anchor = Date.UTC(2026, 10, 16, 14, 30, 0);
     const seedRes = await t.mutation(api.installationGantt.seedPresetStages, {
       orderId,
       anchorDate: anchor,
@@ -65,8 +65,8 @@ describe("Order Installation Gantt (convex/installationGantt)", () => {
     expect(stages[0].conflicts).toHaveLength(0);
 
     // Przesunięcie etapu i zmiana statusu
-    const newStart = new Date(2026, 10, 20, 0, 0, 0).getTime();
-    const newEnd = new Date(2026, 10, 22, 0, 0, 0).getTime();
+    const newStart = Date.UTC(2026, 10, 20);
+    const newEnd = Date.UTC(2026, 10, 22);
     await t.mutation(api.installationGantt.updateStage, {
       stageId: stages[0]._id,
       startDate: newStart,
@@ -79,8 +79,8 @@ describe("Order Installation Gantt (convex/installationGantt)", () => {
     const customId = await t.mutation(api.installationGantt.createStage, {
       orderId,
       title: "Montaż LED",
-      startDate: new Date(2026, 10, 23, 0, 0, 0).getTime(),
-      endDate: new Date(2026, 10, 23, 0, 0, 0).getTime(),
+      startDate: Date.UTC(2026, 10, 23),
+      endDate: Date.UTC(2026, 10, 23),
       installationTeamId: teamId,
     });
 
