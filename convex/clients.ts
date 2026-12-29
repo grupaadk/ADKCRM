@@ -1009,6 +1009,8 @@ export const getSharedClientSchedule = query({
         investmentCity: order.investmentCity ?? client.city ?? "",
         status: order.status,
         statusLabel: statusDef?.label ?? order.status,
+        statusColor: statusDef?.color ?? "#64748b",
+        statusSortOrder: statusDef?.sortOrder ?? 999,
         stageKey,
         completionStartDate: visibleKittingStart,
         completionEndDate: visibleKittingEnd,
