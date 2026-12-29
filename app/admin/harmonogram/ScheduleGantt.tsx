@@ -1553,78 +1553,6 @@ export default function ScheduleGantt({
             </span>
           </div>
 
-          {/* CRM Status Filter Pills (statuses linked to schedule) */}
-          {scheduleStatuses.length > 0 && (
-            <div className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70 flex-wrap">
-              <span className="text-slate-400 font-medium px-1">Statusy:</span>
-              {scheduleStatuses.map((st, idx) => {
-                const isSelected = selectedStatusKeys.includes(st.key);
-                const isDimmed = selectedStatusKeys.length > 0 && !isSelected;
-                return (
-                  <React.Fragment key={st.key}>
-                    {idx > 0 && <span className="text-slate-300 select-none">•</span>}
-                    <button
-                      type="button"
-                      onClick={() => toggleStatusFilter(st.key)}
-                      title={
-                        isSelected
-                          ? `Wyłącz filtr: ${st.label}`
-                          : `Filtruj status: ${st.label}`
-                      }
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-semibold transition-all cursor-pointer ${
-                        isSelected
-                          ? "shadow-xs"
-                          : isDimmed
-                          ? "opacity-45 hover:opacity-100 hover:bg-white/70"
-                          : "hover:bg-white/80"
-                      }`}
-                      style={{
-                        background: isSelected ? st.color : "transparent",
-                        color: isSelected ? "#ffffff" : st.color,
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          background: isSelected ? "#ffffff" : st.color,
-                        }}
-                      />
-                      <span>{st.label}</span>
-                      <span
-                        className={`text-[10px] tabular-nums px-1 rounded ${
-                          isSelected
-                            ? "bg-white/20 text-white"
-                            : "bg-slate-200/70 text-slate-500"
-                        }`}
-                      >
-                        {st.count}
-                      </span>
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-              {selectedStatusKeys.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedStatusKeys([])}
-                  className="p-0.5 ml-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
-                  title="Pokaż wszystkie statusy"
-                >
-                  <X size={11} />
-                </button>
-              )}
-              {!tvMode && (
-                <Link
-                  href="/admin/konfiguracje?tab=crm"
-                  className="p-0.5 ml-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors"
-                  title="Konfiguruj statusy powiązane z harmonogramem"
-                >
-                  <Settings2 size={11} />
-                </Link>
-              )}
-            </div>
-          )}
-
           {!tvMode && (
             <button
               type="button"
@@ -1956,6 +1884,103 @@ export default function ScheduleGantt({
           )}
         </div>
       </div>
+
+      {/* Dedicated CRM Status Filter Bar (Kanban left-to-right order) */}
+      {scheduleStatuses.length > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b bg-slate-50/70"
+          style={{ borderColor: "var(--line, #e5e7eb)" }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedStatusKeys([])}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                selectedStatusKeys.length === 0
+                  ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                  : "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-100/80"
+              }`}
+            >
+              <span>Wszystkie</span>
+              <span
+                className={`text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-full ${
+                  selectedStatusKeys.length === 0
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {orders?.length ?? 0}
+              </span>
+            </button>
+
+            {scheduleStatuses.map((st) => {
+              const isSelected = selectedStatusKeys.includes(st.key);
+              const style = deriveStatusStyle(st.color);
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  onClick={() => toggleStatusFilter(st.key)}
+                  title={
+                    isSelected
+                      ? `Odznacz status: ${st.label}`
+                      : `Filtruj status: ${st.label}`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-all cursor-pointer ${
+                    isSelected
+                      ? "shadow-xs font-semibold"
+                      : st.count === 0
+                        ? "bg-white/70 text-slate-400 border-slate-200/80 hover:border-slate-300 hover:text-slate-600 hover:bg-white"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                  }`}
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: style.solidBg,
+                          borderColor: style.solidBorder,
+                          color: style.solidText,
+                        }
+                      : undefined
+                  }
+                >
+                  {isSelected ? (
+                    <Check size={12} className="stroke-[2.5] shrink-0" />
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: st.color }}
+                    />
+                  )}
+                  <span className="whitespace-nowrap">{st.label}</span>
+                  <span
+                    className={`text-[10.5px] font-semibold tabular-nums px-1.5 py-0.2 rounded-full ${
+                      isSelected
+                        ? "bg-black/15"
+                        : st.count === 0
+                          ? "bg-slate-100/80 text-slate-400"
+                          : "bg-slate-100 text-slate-500"
+                    }`}
+                    style={isSelected ? { color: style.solidText } : undefined}
+                  >
+                    {st.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {!tvMode && (
+            <Link
+              href="/admin/konfiguracje?tab=crm"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:text-slate-800 hover:bg-white border border-transparent hover:border-slate-200 transition-colors shrink-0"
+              title="Wybierz statusy CRM widoczne na harmonogramie"
+            >
+              <Settings2 size={12} />
+              <span>Konfiguruj statusy</span>
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Main Content Area */}
       {!orders ? (
@@ -2345,35 +2370,7 @@ export default function ScheduleGantt({
                     return !dates.start || !dates.end;
                   });
                   const visibleStagesForRow = allStages;
-                  const laneByStageKey = new Map<string, number>();
-                  const laneEndTs: number[] = [];
-                  for (const st of visibleStagesForRow) {
-                    const dates = getOrderStageDates(order, st.key);
-                    const pending = pendingDates[`${order._id}-${st.key}`];
-                    const isDraggingSt =
-                      dragState?.orderId === order._id &&
-                      dragState.stageKey === st.key;
-                    const rawS = isDraggingSt
-                      ? dragState.previewStart
-                      : (pending?.start ?? dates.start);
-                    const rawE = isDraggingSt
-                      ? dragState.previewEnd
-                      : (pending?.end ?? dates.end);
-                    if (!rawS && !rawE) continue;
-                    const sNorm = normalizeDayStart(rawS ?? rawE!);
-                    const eNorm = normalizeDayStart(rawE ?? sNorm);
-                    let assignedLane = laneEndTs.findIndex(
-                      (laneEnd) => laneEnd < sNorm,
-                    );
-                    if (assignedLane === -1) {
-                      assignedLane = laneEndTs.length;
-                      laneEndTs.push(eNorm);
-                    } else {
-                      laneEndTs[assignedLane] = eNorm;
-                    }
-                    laneByStageKey.set(st.key, assignedLane);
-                  }
-                  const rowHeightPx = 58 + Math.max(0, laneEndTs.length - 1) * 38;
+                  const rowHeightPx = 58;
                   const assigneeColors = (order.assignees ?? [])
                     .map((a) => a.color)
                     .filter((c): c is string => Boolean(c));
@@ -2651,7 +2648,7 @@ export default function ScheduleGantt({
                               order,
                               stage,
                               currentStageIdx,
-                              laneByStageKey.get(stage.key) ?? 0,
+                              0,
                             ),
                           )}
 
