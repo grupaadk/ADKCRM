@@ -13,6 +13,7 @@ export default function SideDrawer({
   open,
   onClose,
   title,
+  headerActions,
   width = 460,
   children,
   footer,
@@ -21,6 +22,7 @@ export default function SideDrawer({
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
+  headerActions?: React.ReactNode;
   width?: number;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -56,14 +58,17 @@ export default function SideDrawer({
         aria-modal="true"
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-5 py-3.5">
-          <div className="min-w-0 text-sm font-semibold text-gray-900">{title}</div>
-          <button
-            onClick={onClose}
-            className="shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-            title="Zamknij"
-          >
-            <X className="size-4" />
-          </button>
+          <div className="min-w-0 flex-1 text-sm font-semibold text-gray-900">{title}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            {headerActions}
+            <button
+              onClick={onClose}
+              className="shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 cursor-pointer"
+              title="Zamknij"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </div>
         <div className={`flex-1 ${bodyClassName ?? "overflow-y-auto"}`}>{children}</div>
         {footer && <div className="shrink-0 border-t border-gray-200 p-4">{footer}</div>}
