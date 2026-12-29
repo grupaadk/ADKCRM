@@ -884,6 +884,36 @@ export const getSharedClientSchedule = query({
       ),
     );
 
+    const stageAssigneeIds = Array.from(
+      new Set(
+        orderStagesList
+          .flat()
+          .map((e) => e.assignedUserId)
+          .filter((id): id is Id<"users"> => Boolean(id)),
+      ),
+    );
+    const stageAssigneeDocs = await Promise.all(
+      stageAssigneeIds.map((id) => ctx.db.get(id)),
+    );
+    const stageAssigneeMap = new Map(
+      stageAssigneeDocs
+        .filter((u): u is NonNullable<typeof u> => u !== null)
+        .map((u) => {
+          const joined = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+          const fullName = joined || u.displayName?.trim() || u.email || "Opiekun etapu";
+          return [
+            u._id,
+            {
+              fullName,
+              phone: u.phone,
+              email: u.email,
+              image: u.image,
+              color: u.color,
+            },
+          ] as const;
+        }),
+    );
+
     const legendMap = new Map<
       string,
       { key: string; label: string; color: string; sortOrder: number }
@@ -903,6 +933,13 @@ export const getSharedClientSchedule = query({
         endDate: number;
         stageStatus?: string;
         completedAt?: number;
+        assignedUser?: {
+          fullName: string;
+          phone?: string;
+          email?: string;
+          image?: string;
+          color?: string;
+        };
       }> = [];
 
       let visibleKittingStart: number | undefined;
@@ -950,6 +987,9 @@ export const getSharedClientSchedule = query({
           endDate: Math.max(startDate, endDate),
           stageStatus: entry?.stageStatus,
           completedAt: entry?.completedAt,
+          assignedUser: entry?.assignedUserId
+            ? stageAssigneeMap.get(entry.assignedUserId)
+            : undefined,
         });
 
         if (!legendMap.has(stageDef.key)) {

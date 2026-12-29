@@ -7,8 +7,10 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  Mail,
   MapPin,
   MoveHorizontal,
+  Phone,
   X,
 } from "lucide-react";
 import {
@@ -30,6 +32,14 @@ const ZOOM_DAY_WIDTH: Record<ZoomLevel, number> = {
 
 const WEEKDAY_SHORT = ["Nd", "Pn", "Wt", "Śr", "Cz", "Pt", "Sb"];
 
+export interface SharedClientStageAssignee {
+  fullName: string;
+  phone?: string;
+  email?: string;
+  image?: string;
+  color?: string;
+}
+
 export interface SharedClientOrderStage {
   key: string;
   label: string;
@@ -38,6 +48,7 @@ export interface SharedClientOrderStage {
   endDate: number;
   stageStatus?: ScheduleStageStatus;
   completedAt?: number;
+  assignedUser?: SharedClientStageAssignee;
 }
 
 export interface SharedClientLegendItem {
@@ -69,9 +80,17 @@ interface SelectedBarInfo {
   stageColor: string;
   stageStatus?: ScheduleStageStatus;
   completedAt?: number;
+  assignedUser?: SharedClientStageAssignee;
   start: number;
   end: number;
   spanDays: number;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 function normalizeDayStart(ts: number): number {
@@ -512,6 +531,7 @@ export default function ClientScheduleView({
                         color: st.color,
                         stageStatus: st.stageStatus,
                         completedAt: st.completedAt,
+                        assignedUser: st.assignedUser,
                         start,
                         end,
                         bg: hexToRgba(st.color, 0.16),
@@ -600,6 +620,7 @@ export default function ClientScheduleView({
                                     stageColor: bar.color,
                                     stageStatus: bar.stageStatus,
                                     completedAt: bar.completedAt,
+                                    assignedUser: bar.assignedUser,
                                     start: bar.start,
                                     end: bar.end,
                                     spanDays,
@@ -729,6 +750,61 @@ export default function ClientScheduleView({
                             <X className="size-4" />
                           </button>
                         </div>
+
+                        {displayBar.assignedUser && (
+                          <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-teal-50/40 p-4 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              {displayBar.assignedUser.image ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={displayBar.assignedUser.image}
+                                  alt={displayBar.assignedUser.fullName}
+                                  className="size-14 rounded-full object-cover ring-2 ring-white shadow-md shrink-0"
+                                />
+                              ) : (
+                                <div
+                                  className="size-14 rounded-full flex items-center justify-center text-white text-lg font-bold ring-2 ring-white shadow-md shrink-0 select-none"
+                                  style={{
+                                    backgroundColor:
+                                      displayBar.assignedUser.color || "#4dbdc6",
+                                  }}
+                                >
+                                  {getInitials(displayBar.assignedUser.fullName)}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                  Osoba odpowiedzialna za ten etap
+                                </div>
+                                <div className="mt-0.5 text-base font-bold text-slate-900 truncate">
+                                  {displayBar.assignedUser.fullName}
+                                </div>
+                                {displayBar.assignedUser.email &&
+                                  displayBar.assignedUser.email.includes("@") && (
+                                    <a
+                                      href={`mailto:${displayBar.assignedUser.email}`}
+                                      className="mt-0.5 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 hover:underline truncate"
+                                    >
+                                      <Mail className="size-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        {displayBar.assignedUser.email}
+                                      </span>
+                                    </a>
+                                  )}
+                              </div>
+                            </div>
+
+                            {displayBar.assignedUser.phone && (
+                              <a
+                                href={`tel:${displayBar.assignedUser.phone.replace(/\s+/g, "")}`}
+                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 transition shadow-xs tabular-nums shrink-0"
+                              >
+                                <Phone className="size-4 shrink-0" />
+                                <span>{displayBar.assignedUser.phone}</span>
+                              </a>
+                            )}
+                          </div>
+                        )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">

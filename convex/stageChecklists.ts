@@ -615,6 +615,7 @@ export const updateOrderScheduleStageDetails = mutation({
     stageKey: v.string(),
     stageStatus: v.optional(v.union(v.string(), v.null())),
     internalNote: v.optional(v.union(v.string(), v.null())),
+    assignedUserId: v.optional(v.union(v.id("users"), v.null())),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -660,6 +661,20 @@ export const updateOrderScheduleStageDetails = mutation({
           ? undefined
           : args.stageStatus;
 
+    if (args.assignedUserId) {
+      const targetUser = await ctx.db.get(args.assignedUserId);
+      if (!targetUser) {
+        throw new ConvexError("Nie znaleziono przypisywanego użytkownika.");
+      }
+    }
+
+    const nextAssignedUserId =
+      args.assignedUserId === undefined
+        ? existing?.assignedUserId
+        : args.assignedUserId === null
+          ? undefined
+          : args.assignedUserId;
+
     let nextCompletedAt = existing?.completedAt;
     let nextCompletedBy = existing?.completedBy;
     if (args.stageStatus !== undefined) {
@@ -676,6 +691,7 @@ export const updateOrderScheduleStageDetails = mutation({
       await ctx.db.patch(existing._id, {
         stageStatus: nextStatus,
         internalNote: nextNote,
+        assignedUserId: nextAssignedUserId,
         completedAt: nextCompletedAt,
         completedBy: nextCompletedBy,
         updatedAt: now,
@@ -688,6 +704,7 @@ export const updateOrderScheduleStageDetails = mutation({
       stageKey: args.stageKey,
       stageStatus: nextStatus,
       internalNote: nextNote,
+      assignedUserId: nextAssignedUserId,
       completedAt: nextCompletedAt,
       completedBy: nextCompletedBy,
       createdAt: now,

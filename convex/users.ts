@@ -599,7 +599,11 @@ export const listAssignable = query({
       .filter((u) => (u.role === "sales" || u.role === "admin") && u.isActive !== false && u.showInPickers !== false)
       .map((u) => ({
         _id: u._id,
+        firstName: u.firstName,
+        lastName: u.lastName,
         displayName: u.displayName,
+        phone: u.phone,
+        image: u.image,
         login: u.email,
         role: u.role,
         color: u.color,
@@ -620,7 +624,11 @@ export const listAllActive = query({
       .filter((u) => u.isActive !== false && u.role != null && u.showInPickers !== false)
       .map((u) => ({
         _id: u._id,
+        firstName: u.firstName,
+        lastName: u.lastName,
         displayName: u.displayName,
+        phone: u.phone,
+        image: u.image,
         login: u.email,
         role: u.role,
         color: u.color,

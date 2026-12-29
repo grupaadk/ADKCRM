@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import toast from "react-hot-toast";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -13,15 +13,39 @@ import {
 } from "@/lib/scheduleStages";
 import {
   Calendar,
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
   ListChecks,
   Lock,
+  Mail,
+  Phone,
   RotateCcw,
   Save,
   StickyNote,
+  UserCheck,
+  UserPlus,
+  UserX,
 } from "lucide-react";
+
+export interface StageAssignedUserInfo {
+  id: Id<"users">;
+  fullName: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  email?: string;
+  image?: string;
+  color?: string;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 function formatPlDate(ts?: number): string {
   if (!ts) return "—";
@@ -55,6 +79,8 @@ type StageDetailsBottomModalProps = Readonly<{
   stageStatus?: ScheduleStageStatus;
   completedAt?: number;
   internalNote?: string;
+  assignedUserId?: Id<"users">;
+  assignedUser?: StageAssignedUserInfo;
   checklistProgress?: { done: number; total: number };
   onToggleClientVisibility?: (nextVisible: boolean) => void;
   onOpenChecklist?: () => void;
@@ -73,6 +99,8 @@ export default function StageDetailsBottomModal({
   stageStatus,
   completedAt,
   internalNote,
+  assignedUserId,
+  assignedUser,
   checklistProgress,
   onToggleClientVisibility,
   onOpenChecklist,
@@ -81,16 +109,20 @@ export default function StageDetailsBottomModal({
   const updateDetails = useMutation(
     api.stageChecklists.updateOrderScheduleStageDetails,
   );
+  const activeUsers = useQuery(api.users.listAllActive, open ? {} : "skip") ?? [];
 
   const [noteInput, setNoteInput] = useState(internalNote ?? "");
   const [savingNote, setSavingNote] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [savingAssignee, setSavingAssignee] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const stageKey = stage?.key ?? "";
 
-  // Synchronizuj pole notatki przy zmianie wybranego etapu / zlecenia
+  // Synchronizuj pole notatki i zamknij picker przy zmianie wybranego etapu / zlecenia
   useEffect(() => {
     setNoteInput(internalNote ?? "");
+    setPickerOpen(false);
   }, [orderId, stageKey, internalNote]);
 
   const spanDays =
@@ -122,6 +154,32 @@ export default function StageDetailsBottomModal({
       );
     } finally {
       setSavingStatus(false);
+    }
+  };
+
+  const handleAssignUser = async (nextUserId: Id<"users"> | null) => {
+    if (!orderId || !stage || savingAssignee) return;
+    setSavingAssignee(true);
+    try {
+      await updateDetails({
+        orderId,
+        stageKey: stage.key,
+        assignedUserId: nextUserId,
+      });
+      setPickerOpen(false);
+      toast.success(
+        nextUserId
+          ? "Przypisano osobę do etapu."
+          : "Usunięto przypisanie osoby z etapu.",
+      );
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Nie udało się zapisać przypisania.",
+      );
+    } finally {
+      setSavingAssignee(false);
     }
   };
 
@@ -196,6 +254,187 @@ export default function StageDetailsBottomModal({
     >
       {stage && (
         <div className="p-5 space-y-5">
+          {/* Wyróżniona karta osoby przypisanej do etapu (styl profilu z avatarem) */}
+          <div className="space-y-2.5">
+            {assignedUser ? (
+              <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50 via-white to-sky-50/40 p-4 shadow-2xs">
+                <div className="flex items-center gap-3.5">
+                  <div className="relative shrink-0">
+                    {assignedUser.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={assignedUser.image}
+                        alt={assignedUser.fullName}
+                        className="size-14 rounded-full object-cover ring-2 ring-white shadow-md"
+                      />
+                    ) : (
+                      <div
+                        className="size-14 rounded-full flex items-center justify-center text-white text-lg font-bold ring-2 ring-white shadow-md select-none"
+                        style={{
+                          backgroundColor: assignedUser.color || "#4dbdc6",
+                        }}
+                      >
+                        {getInitials(assignedUser.fullName)}
+                      </div>
+                    )}
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 size-4 rounded-full bg-emerald-500 ring-2 ring-white flex items-center justify-center"
+                      title="Osoba przypisana do etapu"
+                    >
+                      <UserCheck className="size-2.5 text-white stroke-[2.5]" />
+                    </span>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                        Osoba odpowiedzialna za etap
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-base font-bold text-slate-900 truncate">
+                      {assignedUser.fullName}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      {assignedUser.phone ? (
+                        <a
+                          href={`tel:${assignedUser.phone.replace(/\s+/g, "")}`}
+                          className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800 hover:underline tabular-nums"
+                        >
+                          <Phone className="size-3 shrink-0" />
+                          <span>{assignedUser.phone}</span>
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-600">
+                          <Phone className="size-3 shrink-0" />
+                          <span>Brak numeru telefonu w profilu</span>
+                        </span>
+                      )}
+                      {assignedUser.email && assignedUser.email.includes("@") && (
+                        <a
+                          href={`mailto:${assignedUser.email}`}
+                          className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 hover:underline truncate"
+                        >
+                          <Mail className="size-3 shrink-0" />
+                          <span className="truncate">{assignedUser.email}</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingAssignee}
+                    onClick={() => setPickerOpen((prev) => !prev)}
+                    className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    {pickerOpen ? "Zwiń" : "Zmień"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="size-12 rounded-full bg-slate-200/80 text-slate-500 flex items-center justify-center shrink-0">
+                    <UserPlus className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-800">
+                      Nie przypisano osoby do etapu
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Przypisz opiekuna — jego dane i telefon zobaczy klient w linku harmonogramu.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingAssignee}
+                  onClick={() => setPickerOpen((prev) => !prev)}
+                  className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
+                >
+                  {pickerOpen ? "Anuluj" : "Przypisz"}
+                </button>
+              </div>
+            )}
+
+            {pickerOpen && (
+              <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Wybierz osobę odpowiedzialną za etap
+                  </span>
+                  {assignedUserId && (
+                    <button
+                      type="button"
+                      disabled={savingAssignee}
+                      onClick={() => void handleAssignUser(null)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                    >
+                      <UserX className="size-3" />
+                      Usuń przypisanie
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                  {activeUsers.map((u) => {
+                    const joined = [u.firstName, u.lastName]
+                      .filter(Boolean)
+                      .join(" ")
+                      .trim();
+                    const fullName =
+                      joined || u.displayName?.trim() || u.login || "Użytkownik";
+                    const isSelected = assignedUserId === u._id;
+                    return (
+                      <button
+                        key={u._id}
+                        type="button"
+                        disabled={savingAssignee}
+                        onClick={() => void handleAssignUser(u._id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition cursor-pointer ${
+                          isSelected
+                            ? "bg-sky-50/80"
+                            : "hover:bg-slate-50"
+                        }`}
+                      >
+                        {u.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={u.image}
+                            alt={fullName}
+                            className="size-9 rounded-full object-cover shrink-0 ring-1 ring-black/10"
+                          />
+                        ) : (
+                          <div
+                            className="size-9 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 ring-1 ring-black/10"
+                            style={{ backgroundColor: u.color || "#4dbdc6" }}
+                          >
+                            {getInitials(fullName)}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {fullName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                            {u.phone || "Brak telefonu"}
+                          </div>
+                        </div>
+                        {isSelected && (
+                          <Check className="size-4 text-sky-600 shrink-0 stroke-[2.5]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                  {activeUsers.length === 0 && (
+                    <div className="px-3 py-4 text-center text-xs text-slate-400">
+                      Brak aktywnych użytkowników.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Metadane terminu, widoczności i akcje etapu */}
           <div className="space-y-3 pb-4 border-b border-slate-200">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">

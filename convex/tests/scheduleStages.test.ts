@@ -522,4 +522,77 @@ describe("Konfigurowalne etapy harmonogramu i widoczność dla klienta", () => {
     expect(updatedClientOrderIds).not.toContain(orderIds.oKitting);
     expect(updatedClientOrderIds).not.toContain(orderIds.oLead);
   });
+
+  test("przypisanie osoby do etapu zwraca pełne dane (imię, nazwisko, telefon) w listForSchedule oraz getSharedClientSchedule", async () => {
+    const t = convexTest(schema);
+    const { asStaff } = await setupStaffUser(t);
+
+    const { assigneeId, clientId, orderId } = await t.run(async (ctx) => {
+      const uId = await ctx.db.insert("users", {
+        email: "jan.kowalski@adkokna.pl",
+        firstName: "Jan",
+        lastName: "Kowalski",
+        displayName: "Janek",
+        phone: "+48 600 123 456",
+        color: "#0284c7",
+        role: "sales",
+        isActive: true,
+      });
+      const cId = await ctx.db.insert("clients", {
+        firstName: "Marek",
+        lastName: "Zieliński",
+        city: "Kraków",
+        source: "manual",
+        status: "active",
+        createdBy: "opiekun@adkokna.pl",
+      });
+      const oId = await ctx.db.insert("orders", {
+        clientId: cId,
+        name: "Zlecenie Testowe",
+        services: ["Okna"],
+        status: "installation",
+        documents: DEFAULT_DOCUMENTS,
+        source: "manual",
+        createdBy: "opiekun@adkokna.pl",
+        installationPhaseStartDate: Date.UTC(2026, 7, 10),
+        installationPhaseEndDate: Date.UTC(2026, 7, 12),
+      });
+      return { assigneeId: uId, clientId: cId, orderId: oId };
+    });
+
+    const share = await asStaff.mutation(api.clients.upsertScheduleShare, {
+      clientId,
+      login: "zielinski",
+      pin: "4321",
+    });
+
+    await asStaff.mutation(
+      api.stageChecklists.updateOrderScheduleStageDetails,
+      {
+        orderId,
+        stageKey: "installation",
+        assignedUserId: assigneeId,
+      },
+    );
+
+    const adminOrders = await asStaff.query(api.orders.listForSchedule, {});
+    const adminStage = adminOrders
+      .find((o) => o._id === orderId)
+      ?.scheduleStages.find((s) => s.stageKey === "installation");
+    expect(adminStage?.assignedUserId).toBe(assigneeId);
+    expect(adminStage?.assignedUser?.fullName).toBe("Jan Kowalski");
+    expect(adminStage?.assignedUser?.phone).toBe("+48 600 123 456");
+
+    const clientSchedule = await t.query(api.clients.getSharedClientSchedule, {
+      token: share.token,
+      login: "zielinski",
+      pin: "4321",
+    });
+    const clientStage = clientSchedule!.orders[0].stages.find(
+      (s) => s.key === "installation",
+    );
+    expect(clientStage?.assignedUser?.fullName).toBe("Jan Kowalski");
+    expect(clientStage?.assignedUser?.phone).toBe("+48 600 123 456");
+    expect(clientStage?.assignedUser?.email).toBe("jan.kowalski@adkokna.pl");
+  });
 });

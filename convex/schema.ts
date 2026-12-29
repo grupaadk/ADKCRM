@@ -1301,6 +1301,7 @@ export default defineSchema({
     visibleToClient: v.optional(v.boolean()),
     stageStatus: v.optional(v.string()),
     internalNote: v.optional(v.string()),
+    assignedUserId: v.optional(v.id("users")),
     completedAt: v.optional(v.number()),
     completedBy: v.optional(v.string()),
     createdAt: v.number(),

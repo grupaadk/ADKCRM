@@ -174,6 +174,39 @@ export const listForSchedule = query({
         .filter((u): u is Doc<"users"> => u !== null)
         .map((u) => [u._id, u]),
     );
+
+    const extraStageUserIds = Array.from(
+      new Set(
+        orderStagesByOrder
+          .flat()
+          .map((e) => e.assignedUserId)
+          .filter((id): id is Id<"users"> => Boolean(id) && !userMap.has(id!)),
+      ),
+    );
+    if (extraStageUserIds.length > 0) {
+      const extraUsers = await Promise.all(
+        extraStageUserIds.map((id) => ctx.db.get(id)),
+      );
+      for (const u of extraUsers) {
+        if (u) userMap.set(u._id, u);
+      }
+    }
+
+    const formatStageAssignee = (u: Doc<"users">) => {
+      const joined = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+      const fullName = joined || u.displayName?.trim() || u.email || "Użytkownik";
+      return {
+        id: u._id,
+        fullName,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        phone: u.phone,
+        email: u.email,
+        image: u.image,
+        color: u.color,
+      };
+    };
+
     const defMap = new Map(matchingDefs.map((d) => [d.key, d]));
 
     return orders
@@ -243,16 +276,23 @@ export const listForSchedule = query({
           workDays: order.workDays,
           stageProgress,
           assignees,
-          scheduleStages: (orderStagesByOrder[idx] ?? []).map((entry) => ({
-            stageKey: entry.stageKey,
-            startDate: entry.startDate,
-            endDate: entry.endDate,
-            visibleToClient: entry.visibleToClient,
-            stageStatus: entry.stageStatus,
-            internalNote: entry.internalNote,
-            completedAt: entry.completedAt,
-            completedBy: entry.completedBy,
-          })),
+          scheduleStages: (orderStagesByOrder[idx] ?? []).map((entry) => {
+            const stageUser = entry.assignedUserId
+              ? userMap.get(entry.assignedUserId)
+              : undefined;
+            return {
+              stageKey: entry.stageKey,
+              startDate: entry.startDate,
+              endDate: entry.endDate,
+              visibleToClient: entry.visibleToClient,
+              stageStatus: entry.stageStatus,
+              internalNote: entry.internalNote,
+              assignedUserId: entry.assignedUserId,
+              assignedUser: stageUser ? formatStageAssignee(stageUser) : undefined,
+              completedAt: entry.completedAt,
+              completedBy: entry.completedBy,
+            };
+          }),
         };
       })
       .sort((a, b) => {

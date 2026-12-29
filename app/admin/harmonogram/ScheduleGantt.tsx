@@ -9,7 +9,9 @@ import toast from "react-hot-toast";
 import StageTasksDrawer from "@/components/StageTasksDrawer";
 import ShareClientScheduleModal from "@/components/ShareClientScheduleModal";
 import ManageScheduleStagesModal from "@/components/ManageScheduleStagesModal";
-import StageDetailsBottomModal from "@/components/StageDetailsBottomModal";
+import StageDetailsBottomModal, {
+  type StageAssignedUserInfo,
+} from "@/components/StageDetailsBottomModal";
 import {
   CORE_SCHEDULE_STAGES,
   getStageStatusMeta,
@@ -75,6 +77,8 @@ interface OrderScheduleStageEntry {
   visibleToClient?: boolean;
   stageStatus?: ScheduleStageStatus;
   internalNote?: string;
+  assignedUserId?: Id<"users">;
+  assignedUser?: StageAssignedUserInfo;
   completedAt?: number;
   completedBy?: string;
 }
@@ -3471,6 +3475,8 @@ export default function ScheduleGantt({
             stageStatus={modalEntry?.stageStatus}
             completedAt={modalEntry?.completedAt}
             internalNote={modalEntry?.internalNote}
+            assignedUserId={modalEntry?.assignedUserId}
+            assignedUser={modalEntry?.assignedUser}
             checklistProgress={modalProgress}
             onToggleClientVisibility={
               modalOrder && modalStage
