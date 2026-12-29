@@ -19,6 +19,7 @@ const statusDefValidator = v.object({
   hidden: v.boolean(),
   isCore: v.boolean(),
   kind: v.union(v.literal("opportunity"), v.literal("order")),
+  showInSchedule: v.optional(v.boolean()),
 });
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -89,9 +90,11 @@ export const saveStatuses = mutation({
     }
 
     // Re-stempluj isCore wg kodu (klient nie może oznaczyć custom jako core).
+    // Statusy szans sprzedaży (opportunity) nigdy nie trafiają na harmonogram.
     const normalized: StatusDef[] = args.statuses.map((s) => ({
       ...s,
       isCore: CORE_KEY_SET.has(s.key),
+      showInSchedule: s.kind === "opportunity" ? false : s.showInSchedule,
     }));
 
     const existing = await ctx.db.query("crmConfig").first();
@@ -130,6 +133,7 @@ export const setStatusesInternal = internalMutation({
     const normalized: StatusDef[] = args.statuses.map((s) => ({
       ...s,
       isCore: CORE_KEY_SET.has(s.key),
+      showInSchedule: s.kind === "opportunity" ? false : s.showInSchedule,
     }));
     const existing = await ctx.db.query("crmConfig").first();
     if (existing) {

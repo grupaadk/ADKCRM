@@ -3,7 +3,7 @@ import { query, mutation, action, internalMutation, MutationCtx } from "./_gener
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireUser, requireRole, userIdentifier, resolveUserFullName } from "./lib/auth";
-import { resolveStatuses, type StatusDef } from "../lib/statuses";
+import { isStatusIncludedInSchedule, resolveStatuses, type StatusDef } from "../lib/statuses";
 import { notifyNewOrderMessage } from "./notifications";
 
 /** Mapowanie etapów Gantta (Kompletacja, Produkcja, Montaż) na pola dat w zleceniu. */
@@ -108,11 +108,7 @@ export const listForSchedule = query({
       config?.statusLabels,
     );
 
-    const matchingDefs = registry.filter((s) => {
-      if (s.kind !== "order") return false;
-      const stageKey = resolveStageKey(s.key, registry);
-      return stageKey === "kitting" || stageKey === "installation";
-    });
+    const matchingDefs = registry.filter((s) => isStatusIncludedInSchedule(s));
 
     const ordersByStatus = await Promise.all(
       matchingDefs.map((def) =>
@@ -187,7 +183,7 @@ export const listForSchedule = query({
           ? teamMap.get(order.installationTeamId)
           : undefined;
         const statusDef = defMap.get(order.status);
-        const stageKey = resolveStageKey(order.status, registry) ?? "kitting";
+        const stageKey = resolveStageKey(order.status, registry);
         const clientName = client
           ? client.clientType === "business" && client.companyName
             ? client.companyName
@@ -230,6 +226,8 @@ export const listForSchedule = query({
           services: order.services ?? [],
           status: order.status,
           statusLabel: statusDef?.label ?? order.status,
+          statusColor: statusDef?.color ?? "#64748b",
+          statusSortOrder: statusDef?.sortOrder ?? 999,
           stageKey,
           statusChangedAt: order.statusChangedAt ?? order._creationTime,
           installationTeamId: order.installationTeamId,

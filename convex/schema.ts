@@ -739,6 +739,7 @@ export default defineSchema({
           hidden: v.boolean(),
           isCore: v.boolean(),
           kind: v.union(v.literal("opportunity"), v.literal("order")),
+          showInSchedule: v.optional(v.boolean()),
         }),
       ),
     ),

@@ -75,7 +75,7 @@ interface StageTasksDrawerProps {
     installationTeamId?: Id<"installationTeams">;
     installationTeamName?: string;
     installationTeamColor?: string;
-    stageKey: StageKey;
+    stageKey: StageKey | "production" | null;
     completionStartDate?: number;
     completionEndDate?: number;
     productionStartDate?: number;

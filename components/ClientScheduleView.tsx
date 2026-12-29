@@ -53,7 +53,7 @@ export interface SharedClientOrder {
   investmentCity?: string;
   status: string;
   statusLabel: string;
-  stageKey: "kitting" | "installation";
+  stageKey: "kitting" | "installation" | null;
   completionStartDate?: number;
   completionEndDate?: number;
   installationPhaseStartDate?: number;

@@ -19,6 +19,7 @@ import {
   type ScheduleStageDef,
   type ScheduleStageStatus,
 } from "@/lib/scheduleStages";
+import { deriveStatusStyle } from "@/lib/statuses";
 import {
   ArrowLeft,
   Calendar,
@@ -84,7 +85,9 @@ interface ScheduleOrder {
   orderNumber?: string;
   status: string;
   statusLabel: string;
-  stageKey: CoreStageKey;
+  statusColor: string;
+  statusSortOrder: number;
+  stageKey: CoreStageKey | "production" | null;
   clientId: Id<"clients">;
   clientName: string;
   investmentCity?: string;
@@ -349,6 +352,11 @@ export default function ScheduleGantt({
 
   const [searchTerm, setSearchTerm] = useState("");
   const [stageFilter, setStageFilter] = useState<StageKey | "all">("all");
+  const [selectedStatusKeys, setSelectedStatusKeys] = useState<string[]>([]);
+  const [statusFilterMenu, setStatusFilterMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
   const [teamFilterMenu, setTeamFilterMenu] = useState<{
     x: number;
@@ -419,6 +427,7 @@ export default function ScheduleGantt({
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const addStageMenuRef = useRef<HTMLDivElement | null>(null);
   const userFilterMenuRef = useRef<HTMLDivElement | null>(null);
+  const statusFilterMenuRef = useRef<HTMLDivElement | null>(null);
   const teamFilterMenuRef = useRef<HTMLDivElement | null>(null);
   const ratingFilterMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -471,6 +480,7 @@ export default function ScheduleGantt({
       !contextMenu &&
       !addStageMenu &&
       !userFilterMenu &&
+      !statusFilterMenu &&
       !teamFilterMenu &&
       !ratingFilterMenu
     ) {
@@ -488,6 +498,9 @@ export default function ScheduleGantt({
       if (userFilterMenuRef.current && userFilterMenuRef.current.contains(target)) {
         return;
       }
+      if (statusFilterMenuRef.current && statusFilterMenuRef.current.contains(target)) {
+        return;
+      }
       if (teamFilterMenuRef.current && teamFilterMenuRef.current.contains(target)) {
         return;
       }
@@ -497,6 +510,7 @@ export default function ScheduleGantt({
       setContextMenu(null);
       setAddStageMenu(null);
       setUserFilterMenu(null);
+      setStatusFilterMenu(null);
       setTeamFilterMenu(null);
       setRatingFilterMenu(null);
     };
@@ -505,6 +519,7 @@ export default function ScheduleGantt({
         setContextMenu(null);
         setAddStageMenu(null);
         setUserFilterMenu(null);
+        setStatusFilterMenu(null);
         setTeamFilterMenu(null);
         setRatingFilterMenu(null);
       }
@@ -513,6 +528,7 @@ export default function ScheduleGantt({
       setContextMenu(null);
       setAddStageMenu(null);
       setUserFilterMenu(null);
+      setStatusFilterMenu(null);
       setTeamFilterMenu(null);
       setRatingFilterMenu(null);
     };
@@ -528,7 +544,7 @@ export default function ScheduleGantt({
       window.removeEventListener("resize", handleClose);
       scrollEl?.removeEventListener("scroll", handleClose);
     };
-  }, [contextMenu, addStageMenu, userFilterMenu, teamFilterMenu, ratingFilterMenu]);
+  }, [contextMenu, addStageMenu, userFilterMenu, statusFilterMenu, teamFilterMenu, ratingFilterMenu]);
 
   const handleDeleteStageBar = useCallback(
     async (order: ScheduleOrder, stage: ScheduleStageDef) => {
@@ -731,10 +747,46 @@ export default function ScheduleGantt({
     );
   }, []);
 
+  const availableStatuses = useMemo(() => {
+    if (!orders) return [];
+    const map = new Map<
+      string,
+      { key: string; label: string; color: string; sortOrder: number; count: number }
+    >();
+    for (const o of orders) {
+      const existing = map.get(o.status);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(o.status, {
+          key: o.status,
+          label: o.statusLabel || o.status,
+          color: o.statusColor || "#64748b",
+          sortOrder: o.statusSortOrder ?? 999,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, "pl"),
+    );
+  }, [orders]);
+
+  const toggleStatusFilter = useCallback((statusKey: string) => {
+    setSelectedStatusKeys((prev) =>
+      prev.includes(statusKey)
+        ? prev.filter((k) => k !== statusKey)
+        : [...prev, statusKey],
+    );
+  }, []);
+
   const filteredOrders = useMemo(() => {
     if (!orders) return [];
     const q = searchTerm.trim().toLowerCase();
     return orders.filter((o) => {
+      if (selectedStatusKeys.length > 0 && !selectedStatusKeys.includes(o.status)) {
+        return false;
+      }
       if (stageFilter !== "all") {
         const dates = getOrderStageDates(o, stageFilter);
         const hasStageBar = Boolean(dates.start || dates.end);
@@ -770,7 +822,7 @@ export default function ScheduleGantt({
       }
       return true;
     });
-  }, [orders, stageFilter, selectedTeamIds, selectedRatings, selectedUserIds, searchTerm]);
+  }, [orders, selectedStatusKeys, stageFilter, selectedTeamIds, selectedRatings, selectedUserIds, searchTerm]);
 
   const [collapsedClientIds, setCollapsedClientIds] = useState<Set<string>>(
     () => new Set(),
@@ -808,6 +860,7 @@ export default function ScheduleGantt({
   const hasActiveFilters =
     Boolean(searchTerm.trim()) ||
     stageFilter !== "all" ||
+    selectedStatusKeys.length > 0 ||
     selectedTeamIds.length > 0 ||
     selectedRatings.length > 0 ||
     selectedUserIds.length > 0;
@@ -1576,6 +1629,88 @@ export default function ScheduleGantt({
             )}
           </div>
 
+          {/* Status multiselect filter */}
+          {availableStatuses.length > 0 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  setAddStageMenu(null);
+                  setUserFilterMenu(null);
+                  setTeamFilterMenu(null);
+                  setRatingFilterMenu(null);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setStatusFilterMenu((prev) =>
+                    prev ? null : { x: rect.left, y: rect.bottom + 6 },
+                  );
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                  selectedStatusKeys.length > 0
+                    ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
+                    : "hover:bg-slate-100"
+                }`}
+                style={
+                  selectedStatusKeys.length > 0
+                    ? undefined
+                    : {
+                        borderColor: "var(--line)",
+                        background: "var(--background, #f8fafc)",
+                        color: "var(--text-strong)",
+                      }
+                }
+                title="Filtruj po statusie Kanban"
+              >
+                {selectedStatusKeys.length > 0 ? (
+                  <>
+                    <span className="flex items-center -space-x-1">
+                      {selectedStatusKeys.slice(0, 3).map((sk) => {
+                        const st = availableStatuses.find((as) => as.key === sk);
+                        return (
+                          <span
+                            key={sk}
+                            className="w-2 h-2 rounded-full ring-1 ring-slate-900"
+                            style={{ background: st?.color ?? "#94a3b8" }}
+                          />
+                        );
+                      })}
+                    </span>
+                    <span className="max-w-[130px] truncate">
+                      {selectedStatusKeys.length === 1
+                        ? availableStatuses.find(
+                            (st) => st.key === selectedStatusKeys[0],
+                          )?.label ?? "1 status"
+                        : `Statusy (${selectedStatusKeys.length})`}
+                    </span>
+                  </>
+                ) : (
+                  <span>Wszystkie statusy</span>
+                )}
+                <ChevronDown
+                  size={12}
+                  className={`shrink-0 transition-transform ${
+                    statusFilterMenu ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {selectedStatusKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedStatusKeys([]);
+                  }}
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  title="Wyczyść filtr statusów"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Team multiselect filter */}
           {(availableTeams.length > 0 || hasUnassignedTeamOrders) && (
             <div className="flex items-center gap-1">
@@ -1586,6 +1721,8 @@ export default function ScheduleGantt({
                   setContextMenu(null);
                   setAddStageMenu(null);
                   setUserFilterMenu(null);
+                  setStatusFilterMenu(null);
+                  setRatingFilterMenu(null);
                   const rect = e.currentTarget.getBoundingClientRect();
                   setTeamFilterMenu((prev) =>
                     prev ? null : { x: rect.left, y: rect.bottom + 6 },
@@ -1667,6 +1804,7 @@ export default function ScheduleGantt({
                 setContextMenu(null);
                 setAddStageMenu(null);
                 setUserFilterMenu(null);
+                setStatusFilterMenu(null);
                 setTeamFilterMenu(null);
                 const rect = e.currentTarget.getBoundingClientRect();
                 setRatingFilterMenu((prev) =>
@@ -1881,6 +2019,7 @@ export default function ScheduleGantt({
               onClick={() => {
                 setSearchTerm("");
                 setStageFilter("all");
+                setSelectedStatusKeys([]);
                 setSelectedTeamIds([]);
                 setSelectedRatings([]);
                 setSelectedUserIds([]);
@@ -2180,7 +2319,11 @@ export default function ScheduleGantt({
 
                       {!isGroupCollapsed &&
                         group.orders.map((order) => {
-                  const currentStageIdx = STAGE_ORDER[order.stageKey] ?? 0;
+                  const currentStageIdx =
+                    order.stageKey && order.stageKey in STAGE_ORDER
+                      ? STAGE_ORDER[order.stageKey as CoreStageKey]
+                      : -1;
+                  const orderStatusStyle = deriveStatusStyle(order.statusColor || "#64748b");
                   const unscheduledStages = allStages.filter((st) => {
                     const dates = getOrderStageDates(order, st.key);
                     return !dates.start || !dates.end;
@@ -2326,22 +2469,39 @@ export default function ScheduleGantt({
                                 </span>
                               )}
                             </div>
-                            {(() => {
-                              const subtitleParts = [
-                                order.customText?.trim() ? order.name : "",
-                                order.investmentCity ?? "",
-                                order.installationTeamName ?? "",
-                              ].filter(Boolean);
-                              if (subtitleParts.length === 0) return null;
-                              return (
-                                <div
-                                  className="text-[11px] truncate mt-0.5"
-                                  style={{ color: "var(--text-mute)" }}
-                                >
-                                  {subtitleParts.join(" • ")}
-                                </div>
-                              );
-                            })()}
+                            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                              <span
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none shrink-0 max-w-[120px]"
+                                style={{
+                                  background: orderStatusStyle.bg,
+                                  color: orderStatusStyle.text,
+                                  boxShadow: `inset 0 0 0 1px ${orderStatusStyle.border}`,
+                                }}
+                                title={`Status: ${order.statusLabel}`}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ background: orderStatusStyle.dot }}
+                                />
+                                <span className="truncate">{order.statusLabel}</span>
+                              </span>
+                              {(() => {
+                                const subtitleParts = [
+                                  order.customText?.trim() ? order.name : "",
+                                  order.investmentCity ?? "",
+                                  order.installationTeamName ?? "",
+                                ].filter(Boolean);
+                                if (subtitleParts.length === 0) return null;
+                                return (
+                                  <div
+                                    className="text-[11px] truncate min-w-0"
+                                    style={{ color: "var(--text-mute)" }}
+                                  >
+                                    {subtitleParts.join(" • ")}
+                                  </div>
+                                );
+                              })()}
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
@@ -3031,6 +3191,80 @@ export default function ScheduleGantt({
                 </button>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Status Multiselect Filter Popover Menu */}
+      {statusFilterMenu && (
+        <div
+          ref={statusFilterMenuRef}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            left:
+              typeof window !== "undefined"
+                ? Math.min(statusFilterMenu.x, window.innerWidth - 260)
+                : statusFilterMenu.x,
+            top:
+              typeof window !== "undefined"
+                ? Math.min(statusFilterMenu.y, window.innerHeight - 280)
+                : statusFilterMenu.y,
+          }}
+          className="fixed z-50 min-w-[236px] max-w-[280px] rounded-xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24),0_2px_6px_rgba(15,23,42,0.08)] p-1.5 text-xs text-slate-700 select-none"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-slate-400">
+            <span>Filtruj po statusie</span>
+            {selectedStatusKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedStatusKeys([])}
+                className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                Wyczyść
+              </button>
+            )}
+          </div>
+          <div className="my-1 border-t border-slate-200/80" />
+          <div className="max-h-60 overflow-y-auto space-y-0.5">
+            {availableStatuses.map((st) => {
+              const isSelected = selectedStatusKeys.includes(st.key);
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={isSelected}
+                  onClick={() => toggleStatusFilter(st.key)}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                    isSelected
+                      ? "bg-slate-900 text-white font-semibold"
+                      : "text-slate-700 font-medium hover:bg-slate-100"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/10"
+                      style={{ background: st.color }}
+                    />
+                    <span className="truncate">{st.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+                        isSelected
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {st.count}
+                    </span>
+                    {isSelected && (
+                      <Check size={13} className="stroke-[2.5] shrink-0" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

@@ -57,6 +57,7 @@ export function CrmTab() {
           hidden: false,
           isCore: false,
           kind: "order" as const,
+          showInSchedule: false,
         },
       ];
     });
@@ -85,7 +86,11 @@ export function CrmTab() {
     }
     setSaving(true);
     try {
-      const payload = draft.map((s, i) => ({ ...s, sortOrder: i }));
+      const payload = draft.map((s, i) => ({
+        ...s,
+        sortOrder: i,
+        showInSchedule: s.kind === "opportunity" ? false : Boolean(s.showInSchedule),
+      }));
       await saveStatuses({ statuses: payload });
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -101,7 +106,7 @@ export function CrmTab() {
   }
 
   return (
-    <div className="max-w-2xl space-y-5">
+    <div className="max-w-3xl space-y-5">
       <div>
         <h2 className="text-base font-semibold text-slate-900">Statusy zleceń</h2>
         <p className="mt-1 text-sm text-slate-500">
@@ -176,6 +181,22 @@ export function CrmTab() {
                 <span className="size-1.5 rounded-full" style={{ background: style.dot }} />
                 {s.label || "—"}
               </span>
+
+              {s.kind === "order" ? (
+                <label
+                  className="flex shrink-0 items-center gap-1 text-xs text-slate-500"
+                  title="Pokaż zlecenia z tego statusu na harmonogramie"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(s.showInSchedule)}
+                    onChange={(e) => update(idx, { showInSchedule: e.target.checked })}
+                  />
+                  harmonogram
+                </label>
+              ) : (
+                <span className="w-[96px] shrink-0" />
+              )}
 
               <label className="flex shrink-0 items-center gap-1 text-xs text-slate-500" title="Ukryj kolumnę na tablicy">
                 <input

@@ -20,24 +20,26 @@ export interface StatusDef {
   isCore: boolean;
   /** Strona workflow: szansa sprzedaży vs zlecenie. Własne statusy = "order". */
   kind: StatusKind;
+  /** Czy zlecenia w tym statusie mają być widoczne na harmonogramie (tylko kind="order"). */
+  showInSchedule?: boolean;
 }
 
 // 10 statusów bazowych. Nazwy opisowe (zgodne z wcześniejszym wyborem),
 // kolory dobrane semantycznie (z nich wyliczamy jasne pigułki i nagłówki kolumn).
 export const DEFAULT_STATUSES: StatusDef[] = [
-  { key: "lead",         label: "Lead",                color: "#3b82f6", sortOrder: 0, hidden: false, isCore: true, kind: "opportunity" },
-  { key: "inquiry",      label: "Oferta wysłana",      color: "#a855f7", sortOrder: 1, hidden: false, isCore: true, kind: "opportunity" },
-  { key: "measurement",  label: "Do pomiarów",         color: "#f59e0b", sortOrder: 2, hidden: false, isCore: true, kind: "order" },
-  { key: "offer",        label: "Oferta po pomiarze",  color: "#f97316", sortOrder: 3, hidden: false, isCore: true, kind: "order" },
-  { key: "contract",     label: "Umowa",               color: "#16a34a", sortOrder: 4, hidden: false, isCore: true, kind: "order" },
-  { key: "kitting",      label: "Kompletacja",         color: "#0284c7", sortOrder: 5, hidden: false, isCore: true, kind: "order" },
-  { key: "production",   label: "Produkcja",           color: "#7c3aed", sortOrder: 6, hidden: false, isCore: true, kind: "order" },
-  { key: "installation", label: "Montaż",              color: "#14b8a6", sortOrder: 7, hidden: false, isCore: true, kind: "order" },
-  { key: "complaint",    label: "Reklamacja",          color: "#dc2626", sortOrder: 8,  hidden: false, isCore: true, kind: "order" },
-  { key: "acceptance",   label: "Odbiór",              color: "#0ea5e9", sortOrder: 9,  hidden: false, isCore: true, kind: "order" },
-  { key: "invoicing",    label: "Fakturowanie",        color: "#8b5cf6", sortOrder: 10, hidden: false, isCore: true, kind: "order" },
-  { key: "completed",    label: "Zakończone",          color: "#059669", sortOrder: 11, hidden: false, isCore: true, kind: "order" },
-  { key: "archived",     label: "Archiwum",            color: "#6b7280", sortOrder: 12, hidden: true,  isCore: true, kind: "order" },
+  { key: "lead",         label: "Lead",                color: "#3b82f6", sortOrder: 0, hidden: false, isCore: true, kind: "opportunity", showInSchedule: false },
+  { key: "inquiry",      label: "Oferta wysłana",      color: "#a855f7", sortOrder: 1, hidden: false, isCore: true, kind: "opportunity", showInSchedule: false },
+  { key: "measurement",  label: "Do pomiarów",         color: "#f59e0b", sortOrder: 2, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "offer",        label: "Oferta po pomiarze",  color: "#f97316", sortOrder: 3, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "contract",     label: "Umowa",               color: "#16a34a", sortOrder: 4, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "kitting",      label: "Kompletacja",         color: "#0284c7", sortOrder: 5, hidden: false, isCore: true, kind: "order", showInSchedule: true },
+  { key: "production",   label: "Produkcja",           color: "#7c3aed", sortOrder: 6, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "installation", label: "Montaż",              color: "#14b8a6", sortOrder: 7, hidden: false, isCore: true, kind: "order", showInSchedule: true },
+  { key: "complaint",    label: "Reklamacja",          color: "#dc2626", sortOrder: 8,  hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "acceptance",   label: "Odbiór",              color: "#0ea5e9", sortOrder: 9,  hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "invoicing",    label: "Fakturowanie",        color: "#8b5cf6", sortOrder: 10, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "completed",    label: "Zakończone",          color: "#059669", sortOrder: 11, hidden: false, isCore: true, kind: "order", showInSchedule: false },
+  { key: "archived",     label: "Archiwum",            color: "#6b7280", sortOrder: 12, hidden: true,  isCore: true, kind: "order", showInSchedule: false },
 ];
 
 export const CORE_STATUSES: ReadonlyArray<StatusDef> = DEFAULT_STATUSES;
@@ -124,6 +126,49 @@ export function deriveStatusStyle(color: string): StatusStyle {
   };
 }
 
+/**
+ * Domyślna reguła widoczności statusu na harmonogramie, gdy flaga `showInSchedule`
+ * nie została jeszcze jawnie zapisana w bazie (`undefined`).
+ */
+export function defaultShowInSchedule(
+  status: Pick<StatusDef, "key" | "label" | "kind">,
+): boolean {
+  if (status.kind !== "order") return false;
+  const keyLower = status.key.trim().toLowerCase();
+  if (
+    keyLower === "kitting" ||
+    keyLower === "kompletacja" ||
+    keyLower === "installation"
+  ) {
+    return true;
+  }
+  const labelNorm = status.label
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return (
+    labelNorm === "kompletacja" ||
+    labelNorm === "montaz" ||
+    labelNorm.startsWith("do potwierdzenia") ||
+    labelNorm === "oczekuje na montaz"
+  );
+}
+
+/**
+ * Kanoniczna reguła określająca, czy zlecenia w danym statusie mają być
+ * widoczne na harmonogramie (/admin/harmonogram i publiczny link klienta).
+ */
+export function isStatusIncludedInSchedule(
+  status?: StatusDef | null,
+): boolean {
+  if (!status || status.kind !== "order") return false;
+  if (typeof status.showInSchedule === "boolean") {
+    return status.showInSchedule;
+  }
+  return defaultShowInSchedule(status);
+}
+
 // ── Łączenie kodowych domyślnych z konfiguracją z bazy ─────────────
 /**
  * JEDYNA funkcja fallback/merge używana przez backend i frontend.
@@ -155,19 +200,37 @@ export function resolveStatuses(
     list = Array.from(listMap.values()).map((s) => {
       const coreKind = CORE_KIND_BY_KEY[s.key];
       const isCore = coreKind !== undefined;
+      const kind: StatusKind = isCore
+        ? coreKind
+        : (s.kind === "opportunity" ? "order" : s.kind);
+      const showInSchedule =
+        kind !== "order"
+          ? false
+          : typeof s.showInSchedule === "boolean"
+            ? s.showInSchedule
+            : defaultShowInSchedule({ key: s.key, label: s.label, kind });
       return {
         ...s,
         isCore,
         // dla kluczy bazowych wymuszamy kind z kodu (nie da się go zmienić)
-        kind: isCore ? coreKind : (s.kind === "opportunity" ? "order" : s.kind),
+        kind,
+        showInSchedule,
       } as StatusDef;
     });
   } else {
     list = DEFAULT_STATUSES.map((s) => {
       const overriddenLabel = legacyLabels?.[s.key];
+      const label =
+        overriddenLabel && overriddenLabel.trim() ? overriddenLabel : s.label;
       return {
         ...s,
-        label: overriddenLabel && overriddenLabel.trim() ? overriddenLabel : s.label,
+        label,
+        showInSchedule:
+          s.kind !== "order"
+            ? false
+            : typeof s.showInSchedule === "boolean"
+              ? s.showInSchedule
+              : defaultShowInSchedule({ key: s.key, label, kind: s.kind }),
       };
     });
   }

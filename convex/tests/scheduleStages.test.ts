@@ -388,4 +388,138 @@ describe("Konfigurowalne etapy harmonogramu i widoczność dla klienta", () => {
     expect(afterDelete).toHaveLength(1);
     expect(afterDelete[0].key).toBe("w_lakierni");
   });
+
+  test("konfigurowalny filtr statusów (showInSchedule) steruje widocznością zleceń w listForSchedule i getSharedClientSchedule", async () => {
+    const t = convexTest(schema);
+    const { asStaff } = await setupStaffUser(t);
+
+    // 1. Zapisujemy rejestr z dwoma własnymi statusami bez jawnego showInSchedule (fallback domyślny)
+    const baseStatuses = await asStaff.query(api.crmConfig.listStatuses, {});
+    const statusesWithCustom = [
+      ...baseStatuses.map((s) => ({
+        key: s.key,
+        label: s.label,
+        color: s.color,
+        sortOrder: s.sortOrder,
+        hidden: s.hidden,
+        isCore: s.isCore,
+        kind: s.kind,
+      })),
+      {
+        key: "custom_do_potwierdzenia",
+        label: "Do potwierdzenia terminu",
+        color: "#10b981",
+        sortOrder: baseStatuses.length,
+        hidden: false,
+        isCore: false,
+        kind: "order" as const,
+      },
+      {
+        key: "custom_oczekuje_montaz",
+        label: "Oczekuje na montaż",
+        color: "#4d7c0f",
+        sortOrder: baseStatuses.length + 1,
+        hidden: false,
+        isCore: false,
+        kind: "order" as const,
+      },
+    ];
+    await asStaff.mutation(api.crmConfig.saveStatuses, {
+      statuses: statusesWithCustom,
+    });
+
+    const { clientId, orderIds } = await t.run(async (ctx) => {
+      const cId = await ctx.db.insert("clients", {
+        firstName: "Jan",
+        lastName: "Nowak",
+        city: "Warszawa",
+        source: "manual",
+        status: "active",
+        createdBy: "opiekun@adkokna.pl",
+      });
+      const mkOrder = (status: string, name: string) =>
+        ctx.db.insert("orders", {
+          clientId: cId,
+          name,
+          services: ["Okna"],
+          status,
+          documents: DEFAULT_DOCUMENTS,
+          source: "manual",
+          createdBy: "opiekun@adkokna.pl",
+          completionStartDate: Date.UTC(2026, 6, 1),
+          completionEndDate: Date.UTC(2026, 6, 3),
+        });
+      const oLead = await mkOrder("lead", "Zlecenie Lead");
+      const oContract = await mkOrder("contract", "Zlecenie Umowa");
+      const oConfirm = await mkOrder("custom_do_potwierdzenia", "Zlecenie Do potwierdzenia");
+      const oKitting = await mkOrder("kitting", "Zlecenie Kompletacja");
+      const oWaiting = await mkOrder("custom_oczekuje_montaz", "Zlecenie Oczekuje");
+      const oInstall = await mkOrder("installation", "Zlecenie Montaż");
+      return {
+        clientId: cId,
+        orderIds: { oLead, oContract, oConfirm, oKitting, oWaiting, oInstall },
+      };
+    });
+
+    const share = await asStaff.mutation(api.clients.upsertScheduleShare, {
+      clientId,
+      login: "nowak",
+      pin: "1234",
+    });
+
+    // Domyślnie: Do potwierdzenia, Kompletacja, Oczekuje na montaż, Montaż
+    const initialSchedule = await asStaff.query(api.orders.listForSchedule, {});
+    const initialIds = initialSchedule.map((o) => o._id);
+    expect(initialIds).toContain(orderIds.oConfirm);
+    expect(initialIds).toContain(orderIds.oKitting);
+    expect(initialIds).toContain(orderIds.oWaiting);
+    expect(initialIds).toContain(orderIds.oInstall);
+    expect(initialIds).not.toContain(orderIds.oLead);
+    expect(initialIds).not.toContain(orderIds.oContract);
+
+    const confirmEntry = initialSchedule.find((o) => o._id === orderIds.oConfirm);
+    expect(confirmEntry?.statusLabel).toBe("Do potwierdzenia terminu");
+    expect(confirmEntry?.statusColor).toBe("#10b981");
+    expect(confirmEntry?.stageKey).toBeNull();
+
+    const initialClientSchedule = await t.query(
+      api.clients.getSharedClientSchedule,
+      { token: share.token, login: "nowak", pin: "1234" },
+    );
+    const initialClientOrderIds = initialClientSchedule!.orders.map((o) => o._id);
+    expect(initialClientOrderIds).toContain(orderIds.oConfirm);
+    expect(initialClientOrderIds).toContain(orderIds.oWaiting);
+    expect(initialClientOrderIds).toContain(orderIds.oKitting);
+    expect(initialClientOrderIds).toContain(orderIds.oInstall);
+    expect(initialClientOrderIds).not.toContain(orderIds.oContract);
+
+    // 2. Jawne przełączenie showInSchedule: włączamy contract, wyłączamy kitting, próbujemy włączyć opportunity (lead)
+    const currentStatuses = await asStaff.query(api.crmConfig.listStatuses, {});
+    await asStaff.mutation(api.crmConfig.saveStatuses, {
+      statuses: currentStatuses.map((s) => {
+        if (s.key === "contract") return { ...s, showInSchedule: true };
+        if (s.key === "kitting") return { ...s, showInSchedule: false };
+        if (s.key === "lead") return { ...s, showInSchedule: true };
+        return s;
+      }),
+    });
+
+    const updatedSchedule = await asStaff.query(api.orders.listForSchedule, {});
+    const updatedIds = updatedSchedule.map((o) => o._id);
+    expect(updatedIds).toContain(orderIds.oContract);
+    expect(updatedIds).toContain(orderIds.oConfirm);
+    expect(updatedIds).toContain(orderIds.oWaiting);
+    expect(updatedIds).toContain(orderIds.oInstall);
+    expect(updatedIds).not.toContain(orderIds.oKitting);
+    expect(updatedIds).not.toContain(orderIds.oLead);
+
+    const updatedClientSchedule = await t.query(
+      api.clients.getSharedClientSchedule,
+      { token: share.token, login: "nowak", pin: "1234" },
+    );
+    const updatedClientOrderIds = updatedClientSchedule!.orders.map((o) => o._id);
+    expect(updatedClientOrderIds).toContain(orderIds.oContract);
+    expect(updatedClientOrderIds).not.toContain(orderIds.oKitting);
+    expect(updatedClientOrderIds).not.toContain(orderIds.oLead);
+  });
 });

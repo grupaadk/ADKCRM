@@ -5,7 +5,7 @@ import { Id } from "./_generated/dataModel";
 import { requireUser, userIdentifier } from "./lib/auth";
 import { normalizePhoneForDb } from "./lib/phone";
 import { formatClientFolderName } from "./lib/clientIdentity";
-import { resolveStatuses, type StatusDef } from "../lib/statuses";
+import { isStatusIncludedInSchedule, resolveStatuses, type StatusDef } from "../lib/statuses";
 import {
   isStageVisibleToClient,
   resolveScheduleStages,
@@ -868,8 +868,9 @@ export const getSharedClientSchedule = query({
 
     const eligibleOrders = clientOrders
       .map((order) => {
+        const statusDef = defMap.get(order.status);
+        if (!isStatusIncludedInSchedule(statusDef)) return null;
         const stageKey = resolveClientScheduleStageKey(order.status, registry);
-        if (!stageKey) return null;
         return { order, stageKey };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
