@@ -355,6 +355,7 @@ export default function ScheduleGantt({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedStatusKeys, setSelectedStatusKeys] = useState<string[]>([]);
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
+  const [showUnscheduledForTeam, setShowUnscheduledForTeam] = useState(false);
   const [teamFilterMenu, setTeamFilterMenu] = useState<{
     x: number;
     y: number;
@@ -688,6 +689,7 @@ export default function ScheduleGantt({
   }, [orders]);
 
   const toggleTeamFilter = useCallback((teamId: string) => {
+    setShowUnscheduledForTeam(false);
     setSelectedTeamIds((prev) =>
       prev.includes(teamId)
         ? prev.filter((id) => id !== teamId)
@@ -863,6 +865,24 @@ export default function ScheduleGantt({
     selectedTeamIds.length > 0 ||
     selectedRatings.length > 0 ||
     selectedUserIds.length > 0;
+
+  const selectedRealTeamIds = useMemo(
+    () => selectedTeamIds.filter((id) => id !== "__none__"),
+    [selectedTeamIds],
+  );
+
+  const selectedTeamsHasNoInstallations = useMemo(() => {
+    if (selectedRealTeamIds.length === 0) return false;
+    return !filteredOrders.some((o) =>
+      Boolean(o.installationPhaseStartDate || o.installationPhaseEndDate),
+    );
+  }, [selectedRealTeamIds, filteredOrders]);
+
+  const selectedTeamsDisplay = useMemo(() => {
+    return selectedRealTeamIds
+      .map((id) => availableTeams.find((t) => t.id === id))
+      .filter((t): t is { id: string; name: string; color?: string } => Boolean(t));
+  }, [selectedRealTeamIds, availableTeams]);
 
   const scrollToToday = useCallback(() => {
     const el = timelineScrollRef.current;
@@ -1942,6 +1962,65 @@ export default function ScheduleGantt({
         <div className="flex-1 flex items-center justify-center text-xs" style={{ color: "var(--text-mute)" }}>
           Ładowanie harmonogramu…
         </div>
+      ) : selectedTeamsHasNoInstallations && !showUnscheduledForTeam ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center p-8 bg-slate-50/60">
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center border shadow-xs"
+            style={{
+              background: "#ffffff",
+              borderColor: "var(--line, #e2e8f0)",
+            }}
+          >
+            <CalendarRange
+              size={26}
+              style={{
+                color:
+                  selectedTeamsDisplay.length === 1
+                    ? selectedTeamsDisplay[0].color ?? "var(--brand, #4ABBC3)"
+                    : "var(--brand, #4ABBC3)",
+              }}
+            />
+          </div>
+          <div className="space-y-1 max-w-md">
+            <p className="text-base font-bold" style={{ color: "var(--text-strong)" }}>
+              {selectedTeamsDisplay.length === 1
+                ? `Ekipa „${selectedTeamsDisplay[0].name}” nie ma przypisanych montaży`
+                : "Wybrane ekipy nie mają przypisanych montaży"}
+            </p>
+            <p className="text-xs leading-relaxed" style={{ color: "var(--text-mute)" }}>
+              {filteredOrders.length > 0
+                ? `Znaleziono ${filteredOrders.length} ${
+                    filteredOrders.length === 1
+                      ? "zlecenie"
+                      : filteredOrders.length < 5
+                        ? "zlecenia"
+                        : "zleceń"
+                  } z przypisaną ekipą, ale żadne nie ma jeszcze zaplanowanego terminu montażu na harmonogramie.`
+                : "Dla wybranej ekipy brak obecnie zaplanowanych montaży na osi czasu."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedTeamIds([]);
+                setShowUnscheduledForTeam(false);
+              }}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              Wyczyść filtr ekipy
+            </button>
+            {filteredOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowUnscheduledForTeam(true)}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Pokaż zlecenia bez terminu montażu ({filteredOrders.length})
+              </button>
+            )}
+          </div>
+        </div>
       ) : filteredOrders.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center p-8">
           <Calendar size={28} style={{ color: "var(--text-mute)", opacity: 0.4 }} />
@@ -1949,7 +2028,7 @@ export default function ScheduleGantt({
             Brak zleceń spełniających kryteria
           </p>
           <p className="text-xs" style={{ color: "var(--text-mute)" }}>
-            Widok uwzględnia wyłącznie zlecenia w realizacji (Kompletacja, Montaż).
+            Widok uwzględnia zlecenia ze statusów powiązanych z harmonogramem.
           </p>
           {hasActiveFilters && (
             <button
