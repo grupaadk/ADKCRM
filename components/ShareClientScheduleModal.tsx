@@ -188,11 +188,9 @@ export default function ShareClientScheduleModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4"
-      onClick={onClose}
     >
       <div
         className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/70">
@@ -468,7 +466,7 @@ export default function ShareClientScheduleModal({
                 </div>
 
                 <p className="text-[11px] text-slate-500">
-                  Klient zobaczy wyłącznie harmonogram swoich zleceń (Kompletacja i Montaż) w trybie tylko do odczytu — bez danych finansowych i wewnętrznych.
+                  Klient zobaczy wyłącznie harmonogram swoich zleceń (ze statusów powiązanych z harmonogramem) w trybie tylko do odczytu — bez danych finansowych i wewnętrznych.
                 </p>
 
                 {error && (
